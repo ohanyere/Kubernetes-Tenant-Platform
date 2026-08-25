@@ -1,0 +1,14 @@
+# Architecture decision records
+
+ADRs preserve consequential decisions and their tradeoffs. Each record contains
+Status, Context, Decision, and Consequences. Accepted decisions may be superseded
+by a later ADR; history is not rewritten.
+
+| ADR | Decision |
+| --- | --- |
+| [0001](0001-monorepo-boundaries.md) | Monorepo boundaries |
+| [0002](0002-tenant-abstraction.md) | Tenant abstraction and developer intent |
+| [0003](0003-default-tenancy-model.md) | Team/environment default tenancy model |
+| [0004](0004-gitops-write-path.md) | GitOps as eventual production write path |
+| [0005](0005-control-plane-separation.md) | Portal, API, and operator separation |
+

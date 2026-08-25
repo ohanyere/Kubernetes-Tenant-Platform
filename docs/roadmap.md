@@ -1,0 +1,27 @@
+# Roadmap
+
+- [x] Stage 0 — Architecture and Repository Foundation
+- [ ] Stage 1 — Tenant API / CRD
+- [ ] Stage 2 — Basic Reconciliation Controller
+- [ ] Stage 3 — Namespace Reconciliation
+- [ ] Stage 4 — ResourceQuota and LimitRange
+- [ ] Stage 5 — ServiceAccounts and RBAC
+- [ ] Stage 6 — NetworkPolicy Profiles
+- [ ] Stage 7 — Status and Conditions
+- [ ] Stage 8 — Finalizers and Deletion Lifecycle
+- [ ] Stage 9 — Drift Recovery and Idempotency Hardening
+- [ ] Stage 10 — Validation and Defaulting Webhooks
+- [ ] Stage 11 — Multi-Tenancy Security Hardening
+- [ ] Stage 12 — Controller Metrics and Observability
+- [ ] Stage 13 — Leader Election and HA
+- [ ] Stage 14 — GitOps Integration
+- [ ] Stage 15 — Go Platform API
+- [ ] Stage 16 — Next.js Developer Portal
+- [ ] Stage 17 — Audit and Events
+- [ ] Stage 18 — Failure Injection / Resilience Testing
+- [ ] Stage 19 — Live Kubernetes Acceptance
+- [ ] Stage 20 — Portfolio and Demo Hardening
+
+Stage 1 begins only after deliberate review of scope, identity, naming, fields,
+validation, defaults, status, and compatibility for the Tenant Kubernetes API.
+

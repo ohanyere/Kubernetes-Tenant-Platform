@@ -1,0 +1,84 @@
+# Kubernetes Tenant Platform
+
+A self-service Kubernetes multi-tenancy control plane that converts high-level
+developer intent into governed Kubernetes tenant resources through a custom API
+and reconciliation controller.
+
+## Problem
+
+Kubernetes tenancy usually exposes developers to namespace, quota, networking,
+and RBAC details. This platform will offer a stable `Tenant` abstraction while
+central policy and an idempotent operator implement those details consistently.
+
+## Architecture
+
+The mature request path is:
+
+```text
+Developer -> Next.js portal -> Go Platform API -> Git -> Argo CD
+          -> Tenant custom resource -> Go operator -> Kubernetes resources
+```
+
+Only the Go operator scaffold exists today. See
+[the architecture overview](docs/architecture/overview.md) for component status
+and boundaries.
+
+## Developer experience
+
+**Developer declares intent. Platform implements Kubernetes details.** A
+developer selects an owner, environment, and governed resource, network, and
+access profiles. They do not author `Namespace`, `ResourceQuota`, `LimitRange`,
+`RoleBinding`, `NetworkPolicy`, or `ServiceAccount` YAML.
+
+## Why an operator
+
+Tenant provisioning is continuous reconciliation, not a one-shot script. When
+actual cluster state drifts from declared Tenant intent, the controller will
+converge it back to the desired state and report status using Kubernetes
+conditions.
+
+## Repository structure
+
+```text
+operator/            Kubernetes-native Go control plane (scaffolded)
+apps/platform-api/   Future developer-facing Go API
+apps/web/            Future Next.js and TypeScript portal
+gitops/              Future Tenant desired-state declarations
+platform/            Future central profiles and integrations
+docs/                Architecture, ADR, product, and roadmap records
+scripts/validation/  Deterministic repository checks
+tests/               Future cross-component and acceptance tests
+```
+
+## Current status
+
+| Capability | Status |
+| --- | --- |
+| Stage 0 | **IMPLEMENTED** |
+| Tenant API | **NOT STARTED** |
+| Controller | **NOT STARTED** |
+| Portal | **PLANNED** |
+| Platform API | **PLANNED** |
+
+Stage 0 creates only the architecture and repository foundation. There is no
+Tenant CRD, Tenant API type, reconciler, portal, or Platform API implementation.
+
+## Roadmap
+
+Work proceeds in deliberately separated stages. Stage 1 will design the Tenant
+API before generating code. See [the roadmap](docs/roadmap.md).
+
+## Local prerequisites
+
+- Go 1.25.3 or newer within the Go 1.25 line (host: 1.25.5)
+- Kubebuilder 4.13.1
+- Git, Make, Docker, and kubectl
+
+Run `make help`, then `make validate` and `make test`.
+
+## Evidence status
+
+Repository validation proves that Stage 0 boundaries exist and forbidden Stage
+1/application artifacts do not. It does not claim cluster acceptance, a working
+Tenant API, reconciliation, or user-facing functionality.
+
