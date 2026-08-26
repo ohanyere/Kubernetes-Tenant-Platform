@@ -6,7 +6,7 @@
 - [x] Stage 3 — Namespace Reconciliation
 - [x] Stage 4 — ResourceQuota and LimitRange
 - [x] Stage 5 — Group-Based Access and RBAC
-- [ ] Stage 6 — NetworkPolicy Profiles
+- [x] Stage 6 — NetworkPolicy Profiles
 - [ ] Stage 7 — Status and Conditions
 - [ ] Stage 8 — Finalizers and Deletion Lifecycle
 - [ ] Stage 9 — Drift Recovery and Idempotency Hardening
@@ -28,4 +28,5 @@ defaults, status, and compatibility for the first Tenant Kubernetes API. Stage
 stage to reconcile a Namespace. Stage 4 is the first stage authorized to add
 ResourceQuota or LimitRange policy. Stage 5 translates access profiles into
 group-based Kubernetes RBAC. Workload ServiceAccounts remain deferred until an
-application/workload identity model exists.
+application/workload identity model exists. Stage 6 adds the fixed Tenant
+NetworkPolicy set; Stage 7 is the first stage authorized to write status.

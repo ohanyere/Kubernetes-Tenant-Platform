@@ -21,6 +21,12 @@ Container defaults    250m / 256Mi request
 NETWORKING
 Network Profile      [ Restricted ]
 
+Effective network    Same Tenant namespace
+                     Kubernetes DNS
+                     No other teams/environments
+                     No public ingress
+                     No general Internet egress
+
 ACCESS
 Access Profile       [ Standard Team Access ]
 
@@ -46,6 +52,11 @@ platform team owns its meaning.
 The normal UI summarizes access capabilities instead of exposing raw Kubernetes
 PolicyRule YAML. Group membership comes from a trusted future identity
 integration, never from a browser-provided claim.
+
+Network profiles present effective connectivity instead of raw NetworkPolicy
+YAML. Internal adds managed same-team/same-environment connectivity; Public API
+also permits trusted platform-ingress traffic but creates no endpoint or
+Internet egress.
 
 Project/workload membership and observability configuration are intentionally
 deferred from the initial Tenant identity. The canonical Tenant name is
