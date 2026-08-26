@@ -20,8 +20,12 @@ required_files=(
   operator/config/crd/bases/platform.example.io_tenants.yaml
   operator/config/samples/platform_v1alpha1_tenant.yaml
   operator/config/samples/platform_v1alpha1_tenant_minimal.yaml
+  operator/internal/controller/tenant_controller.go
+  operator/internal/controller/tenant_controller_test.go
+  operator/internal/controller/suite_test.go
   docs/architecture/overview.md docs/architecture/security.md
   docs/architecture/testing.md docs/architecture/toolchain.md docs/architecture/tenant-api.md
+  docs/architecture/tenant-controller.md
   docs/product/developer-experience.md docs/product/tenant-platform.md
   docs/adr/README.md docs/roadmap.md
 )
@@ -33,19 +37,14 @@ for path in "${required_files[@]}"; do
   [[ -f "$path" ]] || fail "missing file: $path"
 done
 
-[[ ! -d operator/internal/controller ]] || fail 'unexpected controller implementation; Stage 2 has not started'
-
-if find operator -type f -name '*_controller.go' -print -quit | grep -q .; then
-  fail 'unexpected controller Go source; Stage 2 has not started'
-fi
 if find operator/api -type f -name '*_types.go' ! -path 'operator/api/v1alpha1/tenant_types.go' -print -quit | grep -q .; then
   fail 'unexpected additional API type; Stage 1 defines Tenant only'
 fi
 if [[ "$(find operator/config/crd/bases -type f -name '*.yaml' | wc -l)" -ne 1 ]]; then
   fail 'Stage 1 must contain exactly one generated CRD'
 fi
-if git grep -nE 'type TenantReconciler|SetupWithManager\(.*Tenant|tenant\.platform\.example\.io/finalizer' -- operator ':!operator/AGENTS.md'; then
-  fail 'unexpected Tenant controller, manager wiring, or finalizer'
+if git grep -nE 'tenant\.platform\.example\.io/finalizer|Owns\(&.*Namespace|NewWebhookManagedBy|RequeueAfter' -- operator ':!operator/AGENTS.md'; then
+  fail 'Stage 2 forbids finalizers, child watches, webhooks, and periodic requeues'
 fi
 if find apps/platform-api -type f -name '*.go' -print -quit | grep -q .; then
   fail 'unexpected Platform API implementation'
@@ -63,4 +62,5 @@ if git grep -nEI '(BEGIN (RSA|OPENSSH|EC|DSA) PRIVATE KEY|AKIA[0-9A-Z]{16}|gh[po
 fi
 
 (cd operator && go mod verify)
-printf 'Stage 0 boundaries and Stage 1 repository validation passed.\n'
+./scripts/validation/validate-tenant-controller.sh
+printf 'Stage 0-2 repository boundaries and module validation passed.\n'

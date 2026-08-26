@@ -1,17 +1,17 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help status validate test generate manifests tenant-api-check
+.PHONY: help status validate test generate manifests tenant-api-check tenant-controller-check
 
 help: ## Show available root orchestration targets
 	@awk 'BEGIN {FS = ":.*## "; printf "Kubernetes Tenant Platform targets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 status: ## Show stage, branch, remote, and worktree status
-	@printf 'Stage 0: COMPLETE\nStage 1: IMPLEMENTED\nStage 2: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
+	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: IMPLEMENTED\nStage 3: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
 	@printf 'Branch: '; git branch --show-current
 	@printf 'Remotes:\n'; git remote -v
 	@git status --short --branch
 
-validate: tenant-api-check ## Validate repository boundaries, module integrity, and Tenant API
+validate: tenant-api-check tenant-controller-check ## Validate repository boundaries, API, and controller contracts
 	@./scripts/validation/validate-repository.sh
 
 test: ## Run operator tests through the Kubebuilder Makefile
@@ -25,3 +25,6 @@ manifests: ## Delegate CRD and RBAC generation to the operator
 
 tenant-api-check: ## Validate the generated Tenant CRD and schema contract
 	@./scripts/validation/validate-tenant-api.sh
+
+tenant-controller-check: ## Validate the Stage 2 Tenant controller and least-privilege RBAC
+	@./scripts/validation/validate-tenant-controller.sh

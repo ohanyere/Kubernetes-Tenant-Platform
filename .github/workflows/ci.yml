@@ -27,6 +27,8 @@ jobs:
       - name: Vet operator
         run: go vet ./...
         working-directory: operator
+      - name: Validate Tenant controller boundary and RBAC
+        run: make tenant-controller-check
       - name: Verify generated API artifacts
         run: |
           make generate
