@@ -22,15 +22,15 @@ for profile in AccessProfileReadOnly AccessProfileStandard AccessProfileElevated
   grep -q "$profile" "$policy" || fail "$profile mapping is missing"
 done
 
-if git grep -nE 'Kind: rbacv1.UserKind|Kind: "User"|ServiceAccount\{|ClusterRole\{|ClusterRoleBinding\{|NetworkPolicy\{' -- \
+if git grep -nE 'Kind: rbacv1.UserKind|Kind: "User"|ServiceAccount\{|ClusterRole\{|ClusterRoleBinding\{|CiliumNetworkPolicy\{' -- \
   operator/internal ':!operator/internal/**/*_test.go'; then
   fail 'individual users, workload identities, cluster RBAC, or network policy provisioning exists'
 fi
 if grep -Eq '"(secrets|bind|escalate|impersonate|\*)"' "$policy"; then
   fail 'access profiles contain forbidden privileges or Secrets access'
 fi
-if grep -Eq '^  - (delete|deletecollection|update|\*)$|^  - (serviceaccounts|clusterroles|clusterrolebindings|networkpolicies)$|tenants/(status|finalizers)' "$role"; then
-  fail 'generated manager RBAC exceeds Stage 5'
+if grep -Eq '^  - (delete|deletecollection|update|\*)$|^  - (serviceaccounts|clusterroles|clusterrolebindings)$|tenants/(status|finalizers)' "$role"; then
+  fail 'generated manager RBAC exceeds Stage 6'
 fi
 
 printf 'Team identity, access profiles, namespaced RBAC reconciliation, and security boundaries passed.\n'

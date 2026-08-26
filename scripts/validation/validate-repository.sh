@@ -25,6 +25,7 @@ required_files=(
   operator/internal/controller/suite_test.go
   operator/internal/profile/resource_policy.go operator/internal/profile/resource_policy_test.go
   operator/internal/profile/access_policy.go operator/internal/profile/access_policy_test.go
+  operator/internal/profile/network_policy.go operator/internal/profile/network_policy_test.go
   operator/internal/identity/team.go operator/internal/identity/team_test.go
   docs/architecture/overview.md docs/architecture/security.md
   docs/architecture/testing.md docs/architecture/toolchain.md docs/architecture/tenant-api.md
@@ -32,6 +33,7 @@ required_files=(
   docs/architecture/namespace-reconciliation.md
   docs/architecture/resource-policy.md
   docs/architecture/access-control.md
+  docs/architecture/network-isolation.md
   docs/product/developer-experience.md docs/product/tenant-platform.md
   docs/adr/README.md docs/roadmap.md
 )
@@ -72,4 +74,5 @@ fi
 ./scripts/validation/validate-namespace-controller.sh
 ./scripts/validation/validate-resource-policy.sh
 ./scripts/validation/validate-access-control.sh
-printf 'Stage 0-5 repository boundaries and module validation passed.\n'
+./scripts/validation/validate-network-policy.sh
+printf 'Stage 0-6 repository boundaries and module validation passed.\n'

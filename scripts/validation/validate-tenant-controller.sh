@@ -44,6 +44,16 @@ rules:
   - patch
   - watch
 - apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
   - platform.example.io
   resources:
   - tenants
@@ -62,15 +72,15 @@ rules:
   - list
   - patch
   - watch'
-[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 5 Tenant access contract'
+[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 6 Tenant network contract'
 
 if git grep -nE 'Owns\(&.*Namespace|Status\(\)\.(Update|Patch)|tenants/status|tenants/finalizers|RequeueAfter|AddFinalizer|SetControllerReference|NewWebhookManagedBy' -- \
   operator/internal/controller operator/cmd operator/config/rbac/role.yaml; then
 	fail 'controller contains forbidden ownership, status/finalizer, polling, or webhook behavior'
 fi
 
-if grep -Eq '  - (serviceaccounts|clusterroles|clusterrolebindings|networkpolicies)' "$role"; then
-	fail 'manager role grants post-Stage-5 child-resource permissions'
+if grep -Eq '  - (serviceaccounts|clusterroles|clusterrolebindings)' "$role"; then
+	fail 'manager role grants forbidden child-resource permissions'
 fi
 
 printf 'Tenant controller watch, manager wiring, tests, and least-privilege RBAC passed.\n'

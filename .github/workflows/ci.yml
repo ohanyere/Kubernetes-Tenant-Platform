@@ -35,6 +35,8 @@ jobs:
         run: make resource-policy-check
       - name: Validate group-based Tenant access and RBAC
         run: make access-control-check
+      - name: Validate Tenant NetworkPolicy isolation boundary
+        run: make network-policy-check
       - name: Verify generated API artifacts
         run: |
           make generate
