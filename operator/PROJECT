@@ -12,6 +12,7 @@ resources:
 - api:
     crdVersion: v1
     namespaced: false
+  controller: true
   domain: example.io
   group: platform
   kind: Tenant
