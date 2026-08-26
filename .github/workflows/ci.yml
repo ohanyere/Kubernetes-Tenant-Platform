@@ -33,6 +33,8 @@ jobs:
         run: make namespace-controller-check
       - name: Validate Tenant resource policy and capacity RBAC
         run: make resource-policy-check
+      - name: Validate group-based Tenant access and RBAC
+        run: make access-control-check
       - name: Verify generated API artifacts
         run: |
           make generate

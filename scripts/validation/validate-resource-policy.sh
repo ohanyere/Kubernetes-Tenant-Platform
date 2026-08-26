@@ -35,11 +35,11 @@ if git grep -nE 'OwnerReferences:|SetControllerReference|Owns\(|Delete\(ctx,|Sta
   operator/internal/controller/tenant_controller.go; then
   fail 'forbidden deletion, owner reference, status, finalizer, or polling behavior exists'
 fi
-if git grep -nE 'ServiceAccount|RoleBinding|NetworkPolicy' -- operator/internal/controller ':!operator/internal/controller/*_test.go'; then
-  fail 'Stage 5 or Stage 6 implementation exists'
+if git grep -nE 'ServiceAccount|ClusterRoleBinding|NetworkPolicy' -- operator/internal/controller ':!operator/internal/controller/*_test.go'; then
+  fail 'post-Stage-5 implementation exists'
 fi
-if grep -Eq '^  - (delete|deletecollection|update|\*)$|^  - (serviceaccounts|roles|rolebindings|networkpolicies)$|tenants/(status|finalizers)' "$role"; then
-  fail 'generated manager RBAC exceeds Stage 4'
+if grep -Eq '^  - (delete|deletecollection|update|\*)$|^  - (serviceaccounts|clusterroles|clusterrolebindings|networkpolicies)$|tenants/(status|finalizers)' "$role"; then
+  fail 'generated manager RBAC exceeds Stage 5'
 fi
 
 printf 'Resource profile definitions, capacity reconciliation, watches, and RBAC passed.\n'

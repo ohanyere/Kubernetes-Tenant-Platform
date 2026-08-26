@@ -50,16 +50,27 @@ rules:
   verbs:
   - get
   - list
+  - watch
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  - roles
+  verbs:
+  - create
+  - get
+  - list
+  - patch
   - watch'
-[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 4 Tenant capacity contract'
+[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 5 Tenant access contract'
 
 if git grep -nE 'Owns\(&.*Namespace|Status\(\)\.(Update|Patch)|tenants/status|tenants/finalizers|RequeueAfter|AddFinalizer|SetControllerReference|NewWebhookManagedBy' -- \
   operator/internal/controller operator/cmd operator/config/rbac/role.yaml; then
 	fail 'controller contains forbidden ownership, status/finalizer, polling, or webhook behavior'
 fi
 
-if grep -Eq '  - (serviceaccounts|roles|rolebindings|networkpolicies)' "$role"; then
-	fail 'manager role grants post-Stage-4 child-resource permissions'
+if grep -Eq '  - (serviceaccounts|clusterroles|clusterrolebindings|networkpolicies)' "$role"; then
+	fail 'manager role grants post-Stage-5 child-resource permissions'
 fi
 
 printf 'Tenant controller watch, manager wiring, tests, and least-privilege RBAC passed.\n'

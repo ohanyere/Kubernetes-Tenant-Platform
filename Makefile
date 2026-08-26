@@ -1,17 +1,17 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help status validate test generate manifests tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check
+.PHONY: help status validate test generate manifests tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check
 
 help: ## Show available root orchestration targets
 	@awk 'BEGIN {FS = ":.*## "; printf "Kubernetes Tenant Platform targets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 status: ## Show stage, branch, remote, and worktree status
-	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: COMPLETE\nStage 3: COMPLETE\nStage 4: IMPLEMENTED\nStage 5: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
+	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: COMPLETE\nStage 3: COMPLETE\nStage 4: COMPLETE\nStage 5: IMPLEMENTED\nStage 6: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
 	@printf 'Branch: '; git branch --show-current
 	@printf 'Remotes:\n'; git remote -v
 	@git status --short --branch
 
-validate: tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check ## Validate repository, API, and controller contracts
+validate: tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check ## Validate repository, API, and controller contracts
 	@./scripts/validation/validate-repository.sh
 
 test: ## Run operator tests through the Kubebuilder Makefile
@@ -34,3 +34,6 @@ namespace-controller-check: ## Validate Stage 3 Namespace ownership, RBAC, and l
 
 resource-policy-check: ## Validate Stage 4 profiles, capacity reconciliation, and RBAC
 	@./scripts/validation/validate-resource-policy.sh
+
+access-control-check: ## Validate Stage 5 group identity, access profiles, and RBAC
+	@./scripts/validation/validate-access-control.sh
