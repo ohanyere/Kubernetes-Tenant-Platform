@@ -2,7 +2,7 @@
 
 - [x] Stage 0 — Architecture and Repository Foundation
 - [x] Stage 1 — Tenant API / CRD
-- [ ] Stage 2 — Basic Reconciliation Controller
+- [x] Stage 2 — Basic Reconciliation Controller
 - [ ] Stage 3 — Namespace Reconciliation
 - [ ] Stage 4 — ResourceQuota and LimitRange
 - [ ] Stage 5 — ServiceAccounts and RBAC
@@ -24,4 +24,5 @@
 
 Stage 1 deliberately fixes scope, identity, naming guidance, fields, validation,
 defaults, status, and compatibility for the first Tenant Kubernetes API. Stage
-2 is the first stage authorized to add a Tenant reconciliation loop.
+2 adds the observation-only Tenant reconciliation loop. Stage 3 is the first
+stage authorized to reconcile a Namespace.

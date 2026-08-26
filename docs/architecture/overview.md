@@ -22,7 +22,7 @@ Git desired state + Argo CD   PLANNED
    |
 Tenant CR                     IMPLEMENTED (Stage 1 API contract)
    |
-Go Tenant operator            IMPLEMENTED NOW: scaffold only
+Go Tenant operator            IMPLEMENTED (Stage 2 observation loop)
    |
 Kubernetes runtime resources  NOT STARTED
 ```
