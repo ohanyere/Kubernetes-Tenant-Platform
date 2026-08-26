@@ -29,6 +29,8 @@ jobs:
         working-directory: operator
       - name: Validate Tenant controller boundary and RBAC
         run: make tenant-controller-check
+      - name: Validate Namespace reconciliation boundary and RBAC
+        run: make namespace-controller-check
       - name: Verify generated API artifacts
         run: |
           make generate

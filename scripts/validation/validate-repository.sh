@@ -26,6 +26,7 @@ required_files=(
   docs/architecture/overview.md docs/architecture/security.md
   docs/architecture/testing.md docs/architecture/toolchain.md docs/architecture/tenant-api.md
   docs/architecture/tenant-controller.md
+  docs/architecture/namespace-reconciliation.md
   docs/product/developer-experience.md docs/product/tenant-platform.md
   docs/adr/README.md docs/roadmap.md
 )
@@ -44,7 +45,7 @@ if [[ "$(find operator/config/crd/bases -type f -name '*.yaml' | wc -l)" -ne 1 ]
   fail 'Stage 1 must contain exactly one generated CRD'
 fi
 if git grep -nE 'tenant\.platform\.example\.io/finalizer|Owns\(&.*Namespace|NewWebhookManagedBy|RequeueAfter' -- operator ':!operator/AGENTS.md'; then
-  fail 'Stage 2 forbids finalizers, child watches, webhooks, and periodic requeues'
+  fail 'Stage 3 forbids finalizers, garbage-collection ownership, webhooks, and periodic requeues'
 fi
 if find apps/platform-api -type f -name '*.go' -print -quit | grep -q .; then
   fail 'unexpected Platform API implementation'
@@ -63,4 +64,5 @@ fi
 
 (cd operator && go mod verify)
 ./scripts/validation/validate-tenant-controller.sh
-printf 'Stage 0-2 repository boundaries and module validation passed.\n'
+./scripts/validation/validate-namespace-controller.sh
+printf 'Stage 0-3 repository boundaries and module validation passed.\n'

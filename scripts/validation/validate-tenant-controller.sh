@@ -32,6 +32,16 @@ metadata:
   name: manager-role
 rules:
 - apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
   - platform.example.io
   resources:
   - tenants
@@ -39,15 +49,15 @@ rules:
   - get
   - list
   - watch'
-[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role is not exactly Tenant get/list/watch'
+[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 3 Tenant and Namespace contract'
 
-if git grep -nE 'Owns\(&.*Namespace|corev1\.Namespace\{|Status\(\)\.(Update|Patch)|tenants/status|tenants/finalizers|RequeueAfter|AddFinalizer|SetControllerReference|NewWebhookManagedBy' -- \
+if git grep -nE 'Owns\(&.*Namespace|Status\(\)\.(Update|Patch)|tenants/status|tenants/finalizers|RequeueAfter|AddFinalizer|SetControllerReference|NewWebhookManagedBy' -- \
   operator/internal/controller operator/cmd operator/config/rbac/role.yaml; then
-  fail 'controller contains mutation, child watch, status/finalizer access, polling, ownership, or webhook behavior'
+	fail 'controller contains forbidden ownership, status/finalizer, polling, or webhook behavior'
 fi
 
-if grep -Eq 'resources:.*(namespaces|resourcequotas|limitranges|serviceaccounts|roles|rolebindings|networkpolicies)' "$role"; then
-  fail 'manager role grants child-resource permissions'
+if grep -Eq '  - (resourcequotas|limitranges|serviceaccounts|roles|rolebindings|networkpolicies)' "$role"; then
+	fail 'manager role grants post-Stage-3 child-resource permissions'
 fi
 
 printf 'Tenant controller watch, manager wiring, tests, and least-privilege RBAC passed.\n'
