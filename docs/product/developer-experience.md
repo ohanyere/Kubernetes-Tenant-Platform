@@ -24,6 +24,13 @@ Network Profile      [ Restricted ]
 ACCESS
 Access Profile       [ Standard Team Access ]
 
+Resolved identity    Payments team
+Capabilities         View workloads and logs
+                     Manage application workloads
+                     Cannot manage namespace RBAC
+                     Cannot read Secrets
+                     Cannot change quota
+
                      [ Create Tenant ]
 ```
 
@@ -35,6 +42,10 @@ eventually results in a Tenant CR through the GitOps write path.
 The capacity summary explains the centrally managed profile but does not turn
 its quantities into editable fields. Developers own the profile selection; the
 platform team owns its meaning.
+
+The normal UI summarizes access capabilities instead of exposing raw Kubernetes
+PolicyRule YAML. Group membership comes from a trusted future identity
+integration, never from a browser-provided claim.
 
 Project/workload membership and observability configuration are intentionally
 deferred from the initial Tenant identity. The canonical Tenant name is
