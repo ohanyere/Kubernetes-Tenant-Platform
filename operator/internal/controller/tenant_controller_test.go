@@ -26,6 +26,8 @@ import (
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -35,6 +37,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
+	"example.invalid/kubernetes-tenant-platform/operator/internal/profile"
 )
 
 type failingGetClient struct {
@@ -121,8 +124,16 @@ var _ = Describe("Tenant controller", func() {
 			Expect(namespace.Labels).To(HaveKeyWithValue(tenantEnvLabel, "production"))
 			Expect(namespace.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, string(tenant.UID)))
 			Expect(namespace.OwnerReferences).To(BeEmpty())
+			quota := &corev1.ResourceQuota{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: tenant.Name}, quota)).To(Succeed())
+			Expect(quota.OwnerReferences).To(BeEmpty())
+			limits := &corev1.LimitRange{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: tenant.Name}, limits)).To(Succeed())
+			Expect(limits.OwnerReferences).To(BeEmpty())
 
-			resourceVersion := namespace.ResourceVersion
+			namespaceVersion := namespace.ResourceVersion
+			quotaVersion := quota.ResourceVersion
+			limitsVersion := limits.ResourceVersion
 			for range 10 {
 				result, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 				Expect(err).NotTo(HaveOccurred())
@@ -130,7 +141,11 @@ var _ = Describe("Tenant controller", func() {
 			}
 			unchanged := &corev1.Namespace{}
 			Expect(reconciler.Get(ctx, key, unchanged)).To(Succeed())
-			Expect(unchanged.ResourceVersion).To(Equal(resourceVersion))
+			Expect(unchanged.ResourceVersion).To(Equal(namespaceVersion))
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: tenant.Name}, quota)).To(Succeed())
+			Expect(quota.ResourceVersion).To(Equal(quotaVersion))
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: tenant.Name}, limits)).To(Succeed())
+			Expect(limits.ResourceVersion).To(Equal(limitsVersion))
 		})
 
 		It("repairs descriptive metadata while preserving unrelated metadata", func() {
@@ -199,10 +214,10 @@ var _ = Describe("Tenant controller", func() {
 			managed := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{
 				managedByLabel: managedByValue, tenantNameLabel: "payments-production",
 			}}}
-			Expect(requestsForManagedNamespace(ctx, managed)).To(Equal([]ctrl.Request{{
+			Expect(requestsForManagedObject(ctx, managed)).To(Equal([]ctrl.Request{{
 				NamespacedName: types.NamespacedName{Name: "payments-production"},
 			}}))
-			Expect(requestsForManagedNamespace(ctx, &corev1.Namespace{})).To(BeEmpty())
+			Expect(requestsForManagedObject(ctx, &corev1.Namespace{})).To(BeEmpty())
 		})
 
 		It("treats a missing Tenant as a successful deletion race", func() {
@@ -224,6 +239,122 @@ var _ = Describe("Tenant controller", func() {
 			})
 			Expect(err).To(MatchError(wantErr))
 			Expect(result).To(Equal(ctrl.Result{}))
+		})
+	})
+
+	Context("capacity policy reconciliation", func() {
+		It("creates quota and limit defaults for every supported profile", func() {
+			for _, resourceProfile := range []platformv1alpha1.ResourceProfile{
+				platformv1alpha1.ResourceProfileSmall,
+				platformv1alpha1.ResourceProfileMedium,
+				platformv1alpha1.ResourceProfileLarge,
+			} {
+				tenant := tenantForTest("profile-" + string(resourceProfile))
+				tenant.Spec.ResourceProfile = resourceProfile
+				reconciler := fakeReconciler(tenant)
+				_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}})
+				Expect(err).NotTo(HaveOccurred())
+
+				want, err := profile.ResolveResourcePolicy(resourceProfile)
+				Expect(err).NotTo(HaveOccurred())
+				quota := &corev1.ResourceQuota{}
+				Expect(reconciler.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: tenant.Name}, quota)).To(Succeed())
+				Expect(apiequality.Semantic.DeepEqual(quota.Spec.Hard, want.Quota)).To(BeTrue())
+				limits := &corev1.LimitRange{}
+				Expect(reconciler.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: tenant.Name}, limits)).To(Succeed())
+				Expect(apiequality.Semantic.DeepEqual(limits.Spec.Limits, desiredLimitItems(want))).To(BeTrue())
+			}
+		})
+
+		It("updates the same capacity objects when the profile changes", func() {
+			tenant := tenantForTest("resize-production")
+			tenant.Spec.ResourceProfile = platformv1alpha1.ResourceProfileSmall
+			reconciler := fakeReconciler(tenant)
+			key := client.ObjectKey{Name: tenant.Name}
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+
+			currentTenant := &platformv1alpha1.Tenant{}
+			Expect(reconciler.Get(ctx, key, currentTenant)).To(Succeed())
+			currentTenant.Spec.ResourceProfile = platformv1alpha1.ResourceProfileMedium
+			Expect(reconciler.Update(ctx, currentTenant)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+
+			want, err := profile.ResolveResourcePolicy(platformv1alpha1.ResourceProfileMedium)
+			Expect(err).NotTo(HaveOccurred())
+			quota := &corev1.ResourceQuota{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: tenant.Name}, quota)).To(Succeed())
+			Expect(apiequality.Semantic.DeepEqual(quota.Spec.Hard, want.Quota)).To(BeTrue())
+			limits := &corev1.LimitRange{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: tenant.Name}, limits)).To(Succeed())
+			Expect(apiequality.Semantic.DeepEqual(limits.Spec.Limits, desiredLimitItems(want))).To(BeTrue())
+		})
+
+		It("repairs capacity drift and preserves third-party metadata", func() {
+			tenant := tenantForTest("capacity-drift")
+			reconciler := fakeReconciler(tenant)
+			request := ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			quota := &corev1.ResourceQuota{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: tenant.Name}, quota)).To(Succeed())
+			quota.Spec.Hard[corev1.ResourceRequestsCPU] = resource.MustParse("100")
+			quota.Labels[tenantTeamLabel] = "wrong-team"
+			quota.Labels["example.com/custom"] = "keep-me"
+			quota.Annotations["example.com/note"] = "keep-me-too"
+			Expect(reconciler.Update(ctx, quota)).To(Succeed())
+
+			limits := &corev1.LimitRange{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: tenant.Name}, limits)).To(Succeed())
+			limits.Spec.Limits[0].Default[corev1.ResourceCPU] = resource.MustParse("99")
+			limits.Labels["example.com/custom"] = "keep-me"
+			Expect(reconciler.Update(ctx, limits)).To(Succeed())
+
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			want, err := profile.ResolveResourcePolicy(tenant.Spec.ResourceProfile)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: tenant.Name}, quota)).To(Succeed())
+			Expect(apiequality.Semantic.DeepEqual(quota.Spec.Hard, want.Quota)).To(BeTrue())
+			Expect(quota.Labels).To(HaveKeyWithValue(tenantTeamLabel, "payments"))
+			Expect(quota.Labels).To(HaveKeyWithValue("example.com/custom", "keep-me"))
+			Expect(quota.Annotations).To(HaveKeyWithValue("example.com/note", "keep-me-too"))
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: tenant.Name}, limits)).To(Succeed())
+			Expect(apiequality.Semantic.DeepEqual(limits.Spec.Limits, desiredLimitItems(want))).To(BeTrue())
+			Expect(limits.Labels).To(HaveKeyWithValue("example.com/custom", "keep-me"))
+		})
+
+		It("rejects unmanaged capacity objects and mismatched Tenant UIDs", func() {
+			tenant := tenantForTest("quota-conflict")
+			tenant.UID = types.UID("uid-" + tenant.Name)
+			unmanagedQuota := &corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Name: resourceQuotaName, Namespace: tenant.Name}}
+			reconciler := fakeReconciler(tenant, desiredNamespace(tenant), unmanagedQuota)
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("ResourceQuota")))
+			Expect(unmanagedQuota.Labels).To(BeEmpty())
+
+			limitTenant := tenantForTest("limit-conflict")
+			limitTenant.UID = types.UID("uid-" + limitTenant.Name)
+			policy, err := profile.ResolveResourcePolicy(limitTenant.Spec.ResourceProfile)
+			Expect(err).NotTo(HaveOccurred())
+			unmanagedLimits := &corev1.LimitRange{ObjectMeta: metav1.ObjectMeta{Name: limitRangeName, Namespace: limitTenant.Name}}
+			reconciler = fakeReconciler(limitTenant, desiredNamespace(limitTenant), desiredResourceQuota(limitTenant, policy), unmanagedLimits)
+			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: limitTenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("LimitRange")))
+			Expect(unmanagedLimits.Labels).To(BeEmpty())
+
+			uidTenant := tenantForTest("uid-conflict")
+			uidTenant.UID = types.UID("uid-" + uidTenant.Name)
+			policy, err = profile.ResolveResourcePolicy(uidTenant.Spec.ResourceProfile)
+			Expect(err).NotTo(HaveOccurred())
+			wrongUIDQuota := desiredResourceQuota(uidTenant, policy)
+			wrongUIDQuota.Annotations[tenantUIDAnnot] = "different-uid"
+			reconciler = fakeReconciler(uidTenant, desiredNamespace(uidTenant), wrongUIDQuota)
+			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: uidTenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("ownership conflicts")))
+			Expect(wrongUIDQuota.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, "different-uid"))
 		})
 	})
 
@@ -294,10 +425,47 @@ var _ = Describe("Tenant controller", func() {
 				g.Expect(recreated.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, string(created.UID)))
 			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
 
-			Expect(k8sClient.Delete(ctx, tenant)).To(Succeed())
+			quota := &corev1.ResourceQuota{}
+			limits := &corev1.LimitRange{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: name}, quota)
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: name}, limits)
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+
+			currentTenant := &platformv1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, currentTenant)).To(Succeed())
+			currentTenant.Spec.ResourceProfile = platformv1alpha1.ResourceProfileLarge
+			Expect(k8sClient.Update(ctx, currentTenant)).To(Succeed())
+			largePolicy, err := profile.ResolveResourcePolicy(platformv1alpha1.ResourceProfileLarge)
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func(g Gomega) {
+				current := &corev1.ResourceQuota{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: name}, current)).To(Succeed())
+				g.Expect(apiequality.Semantic.DeepEqual(current.Spec.Hard, largePolicy.Quota)).To(BeTrue())
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: name}, quota)).To(Succeed())
+			quota.Spec.Hard[corev1.ResourceRequestsCPU] = resource.MustParse("100")
+			Expect(k8sClient.Update(ctx, quota)).To(Succeed())
+			Eventually(func(g Gomega) {
+				current := &corev1.ResourceQuota{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: name}, current)).To(Succeed())
+				g.Expect(apiequality.Semantic.DeepEqual(current.Spec.Hard, largePolicy.Quota)).To(BeTrue())
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+
+			Expect(k8sClient.Delete(ctx, limits)).To(Succeed())
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: name}, &corev1.LimitRange{})
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+
+			Expect(k8sClient.Delete(ctx, currentTenant)).To(Succeed())
 			Consistently(func() error {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &corev1.Namespace{})
 			}, 2*time.Second, 100*time.Millisecond).Should(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: name}, &corev1.ResourceQuota{})).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: name}, &corev1.LimitRange{})).To(Succeed())
 		})
 	})
 })
