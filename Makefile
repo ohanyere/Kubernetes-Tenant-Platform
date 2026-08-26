@@ -1,19 +1,27 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help status validate test
+.PHONY: help status validate test generate manifests tenant-api-check
 
 help: ## Show available root orchestration targets
 	@awk 'BEGIN {FS = ":.*## "; printf "Kubernetes Tenant Platform targets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 status: ## Show stage, branch, remote, and worktree status
-	@printf 'Stage 0: IMPLEMENTED\nTenant API: NOT STARTED\nController: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
+	@printf 'Stage 0: COMPLETE\nStage 1: IMPLEMENTED\nStage 2: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
 	@printf 'Branch: '; git branch --show-current
 	@printf 'Remotes:\n'; git remote -v
 	@git status --short --branch
 
-validate: ## Validate Stage 0 repository boundaries and Go module integrity
+validate: tenant-api-check ## Validate repository boundaries, module integrity, and Tenant API
 	@./scripts/validation/validate-repository.sh
 
 test: ## Run operator tests through the Kubebuilder Makefile
 	@$(MAKE) -C operator test
 
+generate: ## Delegate deepcopy generation to the operator
+	@$(MAKE) -C operator generate
+
+manifests: ## Delegate CRD and RBAC generation to the operator
+	@$(MAKE) -C operator manifests
+
+tenant-api-check: ## Validate the generated Tenant CRD and schema contract
+	@./scripts/validation/validate-tenant-api.sh
