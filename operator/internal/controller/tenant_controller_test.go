@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -85,6 +86,7 @@ func fakeReconciler(objects ...client.Object) *TenantReconciler {
 	Expect(platformv1alpha1.AddToScheme(testScheme)).To(Succeed())
 	Expect(corev1.AddToScheme(testScheme)).To(Succeed())
 	Expect(rbacv1.AddToScheme(testScheme)).To(Succeed())
+	Expect(networkingv1.AddToScheme(testScheme)).To(Succeed())
 	for _, object := range objects {
 		if tenant, ok := object.(*platformv1alpha1.Tenant); ok && tenant.UID == "" {
 			tenant.UID = types.UID("uid-" + tenant.Name)
@@ -137,6 +139,13 @@ var _ = Describe("Tenant controller", func() {
 			binding := &rbacv1.RoleBinding{}
 			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: tenant.Name}, binding)).To(Succeed())
 			Expect(binding.Subjects).To(Equal([]rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "tenant-platform:team:payments"}}))
+			policies := &networkingv1.NetworkPolicyList{}
+			Expect(reconciler.List(ctx, policies, client.InNamespace(tenant.Name))).To(Succeed())
+			Expect(policies.Items).To(HaveLen(4))
+			policyVersions := map[string]string{}
+			for _, policy := range policies.Items {
+				policyVersions[policy.Name] = policy.ResourceVersion
+			}
 
 			namespaceVersion := namespace.ResourceVersion
 			quotaVersion := quota.ResourceVersion
@@ -159,6 +168,10 @@ var _ = Describe("Tenant controller", func() {
 			Expect(role.ResourceVersion).To(Equal(roleVersion))
 			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: tenant.Name}, binding)).To(Succeed())
 			Expect(binding.ResourceVersion).To(Equal(bindingVersion))
+			Expect(reconciler.List(ctx, policies, client.InNamespace(tenant.Name))).To(Succeed())
+			for _, policy := range policies.Items {
+				Expect(policy.ResourceVersion).To(Equal(policyVersions[policy.Name]))
+			}
 		})
 
 		It("repairs descriptive metadata while preserving unrelated metadata", func() {
@@ -457,6 +470,76 @@ var _ = Describe("Tenant controller", func() {
 		})
 	})
 
+	Context("network isolation reconciliation", func() {
+		It("creates the fixed policy set and removes connectivity when downsized", func() {
+			tenant := tenantForTest("network-profile")
+			tenant.Spec.NetworkProfile = platformv1alpha1.NetworkProfileRestricted
+			reconciler := fakeReconciler(tenant)
+			request := ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			policies := &networkingv1.NetworkPolicyList{}
+			Expect(reconciler.List(ctx, policies, client.InNamespace(tenant.Name))).To(Succeed())
+			Expect(policies.Items).To(HaveLen(4))
+
+			current := &platformv1alpha1.Tenant{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, current)).To(Succeed())
+			current.Spec.NetworkProfile = platformv1alpha1.NetworkProfilePublicAPI
+			Expect(reconciler.Update(ctx, current)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			connectivity := &networkingv1.NetworkPolicy{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: connectivityName, Namespace: tenant.Name}, connectivity)).To(Succeed())
+			Expect(connectivity.Spec.Ingress).To(HaveLen(2))
+			Expect(connectivity.Spec.Egress).To(HaveLen(1))
+
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, current)).To(Succeed())
+			current.Spec.NetworkProfile = platformv1alpha1.NetworkProfileRestricted
+			Expect(reconciler.Update(ctx, current)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: connectivityName, Namespace: tenant.Name}, connectivity)).To(Succeed())
+			Expect(connectivity.Spec.Ingress).To(BeEmpty())
+			Expect(connectivity.Spec.Egress).To(BeEmpty())
+		})
+
+		It("repairs policy drift while preserving metadata", func() {
+			tenant := tenantForTest("network-drift")
+			reconciler := fakeReconciler(tenant)
+			request := ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			deny := &networkingv1.NetworkPolicy{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: defaultDenyName, Namespace: tenant.Name}, deny)).To(Succeed())
+			deny.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{}}
+			deny.Labels["example.com/custom"] = "keep-me"
+			Expect(reconciler.Update(ctx, deny)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: defaultDenyName, Namespace: tenant.Name}, deny)).To(Succeed())
+			Expect(deny.Spec.Ingress).To(BeEmpty())
+			Expect(deny.Labels).To(HaveKeyWithValue("example.com/custom", "keep-me"))
+		})
+
+		It("rejects unmanaged and wrong-UID NetworkPolicies", func() {
+			tenant := tenantForTest("network-conflict")
+			tenant.UID = types.UID("uid-" + tenant.Name)
+			capacity, _ := profile.ResolveResourcePolicy(tenant.Spec.ResourceProfile)
+			access, _ := profile.ResolveAccessPolicy(tenant.Spec.AccessProfile)
+			unmanaged := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: defaultDenyName, Namespace: tenant.Name}}
+			reconciler := fakeReconciler(tenant, desiredNamespace(tenant), desiredResourceQuota(tenant, capacity), desiredLimitRange(tenant, capacity), desiredRole(tenant, access), desiredRoleBinding(tenant), unmanaged)
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("NetworkPolicy")))
+
+			policySet, _ := profile.ResolveNetworkPolicy(tenant.Spec.NetworkProfile, tenant.Spec.Owner.Team, tenant.Spec.Environment)
+			wrongUID := desiredNetworkPolicies(tenant, policySet)[0]
+			wrongUID.Annotations[tenantUIDAnnot] = "different-uid"
+			reconciler = fakeReconciler(tenant, desiredNamespace(tenant), desiredResourceQuota(tenant, capacity), desiredLimitRange(tenant, capacity), desiredRole(tenant, access), desiredRoleBinding(tenant), wrongUID)
+			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("ownership conflicts")))
+		})
+	})
+
 	Context("manager integration", Ordered, func() {
 		It("creates, repairs, and recreates a Namespace without deleting it with the Tenant", func() {
 			mgr, err := ctrl.NewManager(cfg, ctrl.Options{
@@ -589,6 +672,37 @@ var _ = Describe("Tenant controller", func() {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: name}, &rbacv1.RoleBinding{})
 			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
 
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, currentTenant)).To(Succeed())
+			currentTenant.Spec.NetworkProfile = platformv1alpha1.NetworkProfilePublicAPI
+			Expect(k8sClient.Update(ctx, currentTenant)).To(Succeed())
+			connectivity := &networkingv1.NetworkPolicy{}
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: connectivityName, Namespace: name}, connectivity)).To(Succeed())
+				g.Expect(connectivity.Spec.Ingress).To(HaveLen(2))
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			connectivity.Spec.Ingress = nil
+			Expect(k8sClient.Update(ctx, connectivity)).To(Succeed())
+			Eventually(func(g Gomega) {
+				current := &networkingv1.NetworkPolicy{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: connectivityName, Namespace: name}, current)).To(Succeed())
+				g.Expect(current.Spec.Ingress).To(HaveLen(2))
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			dnsPolicy := &networkingv1.NetworkPolicy{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: allowDNSName, Namespace: name}, dnsPolicy)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, dnsPolicy)).To(Succeed())
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: allowDNSName, Namespace: name}, &networkingv1.NetworkPolicy{})
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, currentTenant)).To(Succeed())
+			currentTenant.Spec.NetworkProfile = platformv1alpha1.NetworkProfileRestricted
+			Expect(k8sClient.Update(ctx, currentTenant)).To(Succeed())
+			Eventually(func(g Gomega) {
+				current := &networkingv1.NetworkPolicy{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: connectivityName, Namespace: name}, current)).To(Succeed())
+				g.Expect(current.Spec.Ingress).To(BeEmpty())
+				g.Expect(current.Spec.Egress).To(BeEmpty())
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+
 			Expect(k8sClient.Delete(ctx, currentTenant)).To(Succeed())
 			Consistently(func() error {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &corev1.Namespace{})
@@ -597,6 +711,9 @@ var _ = Describe("Tenant controller", func() {
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: name}, &corev1.LimitRange{})).To(Succeed())
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: name}, &rbacv1.Role{})).To(Succeed())
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: name}, &rbacv1.RoleBinding{})).To(Succeed())
+			remainingPolicies := &networkingv1.NetworkPolicyList{}
+			Expect(k8sClient.List(ctx, remainingPolicies, client.InNamespace(name))).To(Succeed())
+			Expect(remainingPolicies.Items).To(HaveLen(4))
 		})
 	})
 })
