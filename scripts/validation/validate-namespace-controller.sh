@@ -22,8 +22,8 @@ if git grep -nE 'OwnerReferences:|SetControllerReference|Owns\(&.*Namespace|Dele
   fail 'forbidden owner reference, deletion, status, finalizer, or periodic requeue behavior exists'
 fi
 
-if git grep -nE 'ResourceQuota|LimitRange|ServiceAccount|RoleBinding|NetworkPolicy' -- operator/internal/controller ':!operator/internal/controller/*_test.go'; then
-  fail 'post-Stage-3 child-resource implementation exists'
+if git grep -nE 'ServiceAccount|RoleBinding|NetworkPolicy' -- operator/internal/controller ':!operator/internal/controller/*_test.go'; then
+  fail 'post-Stage-4 child-resource implementation exists'
 fi
 
 grep -q 'resources:' "$role" || fail 'generated manager role has no resources'
