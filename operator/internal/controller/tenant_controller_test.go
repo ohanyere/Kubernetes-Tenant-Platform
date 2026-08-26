@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -78,6 +79,12 @@ func tenantForTest(name string) *platformv1alpha1.Tenant {
 func fakeReconciler(objects ...client.Object) *TenantReconciler {
 	testScheme := runtime.NewScheme()
 	Expect(platformv1alpha1.AddToScheme(testScheme)).To(Succeed())
+	Expect(corev1.AddToScheme(testScheme)).To(Succeed())
+	for _, object := range objects {
+		if tenant, ok := object.(*platformv1alpha1.Tenant); ok && tenant.UID == "" {
+			tenant.UID = types.UID("uid-" + tenant.Name)
+		}
+	}
 	return &TenantReconciler{
 		Client: fake.NewClientBuilder().WithScheme(testScheme).WithObjects(objects...).Build(),
 		Scheme: testScheme,
@@ -86,7 +93,7 @@ func fakeReconciler(objects ...client.Object) *TenantReconciler {
 
 var _ = Describe("Tenant controller", func() {
 	Context("direct reconciliation", func() {
-		It("observes an existing cluster-scoped Tenant without mutation or requeue", func() {
+		It("creates the derived Namespace without mutating the Tenant", func() {
 			tenant := tenantForTest("payments-production")
 			reconciler := fakeReconciler(tenant)
 
@@ -94,11 +101,9 @@ var _ = Describe("Tenant controller", func() {
 			key := types.NamespacedName{Name: tenant.Name}
 			Expect(reconciler.Get(ctx, key, before)).To(Succeed())
 
-			for range 10 {
-				result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
-				Expect(err).NotTo(HaveOccurred())
-				Expect(result).To(Equal(ctrl.Result{}))
-			}
+			result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal(ctrl.Result{}))
 
 			after := &platformv1alpha1.Tenant{}
 			Expect(reconciler.Get(ctx, key, after)).To(Succeed())
@@ -108,18 +113,107 @@ var _ = Describe("Tenant controller", func() {
 			Expect(after.Finalizers).To(Equal(before.Finalizers))
 			Expect(after.ResourceVersion).To(Equal(before.ResourceVersion))
 
-			tenants := &platformv1alpha1.TenantList{}
-			Expect(reconciler.List(ctx, tenants)).To(Succeed())
-			Expect(tenants.Items).To(HaveLen(1))
+			namespace := &corev1.Namespace{}
+			Expect(reconciler.Get(ctx, key, namespace)).To(Succeed())
+			Expect(namespace.Labels).To(HaveKeyWithValue(managedByLabel, managedByValue))
+			Expect(namespace.Labels).To(HaveKeyWithValue(tenantNameLabel, tenant.Name))
+			Expect(namespace.Labels).To(HaveKeyWithValue(tenantTeamLabel, "payments"))
+			Expect(namespace.Labels).To(HaveKeyWithValue(tenantEnvLabel, "production"))
+			Expect(namespace.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, string(tenant.UID)))
+			Expect(namespace.OwnerReferences).To(BeEmpty())
+
+			resourceVersion := namespace.ResourceVersion
+			for range 10 {
+				result, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result).To(Equal(ctrl.Result{}))
+			}
+			unchanged := &corev1.Namespace{}
+			Expect(reconciler.Get(ctx, key, unchanged)).To(Succeed())
+			Expect(unchanged.ResourceVersion).To(Equal(resourceVersion))
+		})
+
+		It("repairs descriptive metadata while preserving unrelated metadata", func() {
+			tenant := tenantForTest("metadata-production")
+			tenant.UID = types.UID("uid-" + tenant.Name)
+			namespace := desiredNamespace(tenant)
+			namespace.Labels[tenantTeamLabel] = "wrong-team"
+			namespace.Labels["example.com/custom"] = "keep-me"
+			namespace.Annotations["example.com/note"] = "keep-me-too"
+			reconciler := fakeReconciler(tenant, namespace)
+
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: tenant.Name}})
+			Expect(err).NotTo(HaveOccurred())
+			after := &corev1.Namespace{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, after)).To(Succeed())
+			Expect(after.Labels).To(HaveKeyWithValue(tenantTeamLabel, "payments"))
+			Expect(after.Labels).To(HaveKeyWithValue("example.com/custom", "keep-me"))
+			Expect(after.Annotations).To(HaveKeyWithValue("example.com/note", "keep-me-too"))
+		})
+
+		It("rejects an unmanaged Namespace without adopting it", func() {
+			tenant := tenantForTest("conflict-production")
+			tenant.UID = types.UID("uid-" + tenant.Name)
+			namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: tenant.Name}}
+			reconciler := fakeReconciler(tenant, namespace)
+
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: tenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("ownership conflicts")))
+			after := &corev1.Namespace{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, after)).To(Succeed())
+			Expect(after.Labels).To(BeEmpty())
+			Expect(after.Annotations).To(BeEmpty())
+		})
+
+		It("rejects a Namespace owned by a different Tenant UID", func() {
+			tenant := tenantForTest("reused-production")
+			tenant.UID = types.UID("uid-" + tenant.Name)
+			namespace := desiredNamespace(tenant)
+			namespace.Annotations[tenantUIDAnnot] = "different-uid"
+			reconciler := fakeReconciler(tenant, namespace)
+
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: tenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("ownership conflicts")))
+			after := &corev1.Namespace{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, after)).To(Succeed())
+			Expect(after.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, "different-uid"))
+		})
+
+		It("does not interfere with a terminating managed Namespace", func() {
+			tenant := tenantForTest("terminating-production")
+			tenant.UID = types.UID("uid-" + tenant.Name)
+			namespace := desiredNamespace(tenant)
+			now := metav1.Now()
+			namespace.DeletionTimestamp = &now
+			namespace.Finalizers = []string{"kubernetes"}
+			reconciler := fakeReconciler(tenant, namespace)
+
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: tenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("is terminating")))
+			after := &corev1.Namespace{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, after)).To(Succeed())
+			Expect(after.Finalizers).To(Equal([]string{"kubernetes"}))
+		})
+
+		It("maps only marked Namespaces back to cluster-scoped Tenant requests", func() {
+			managed := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{
+				managedByLabel: managedByValue, tenantNameLabel: "payments-production",
+			}}}
+			Expect(requestsForManagedNamespace(ctx, managed)).To(Equal([]ctrl.Request{{
+				NamespacedName: types.NamespacedName{Name: "payments-production"},
+			}}))
+			Expect(requestsForManagedNamespace(ctx, &corev1.Namespace{})).To(BeEmpty())
 		})
 
 		It("treats a missing Tenant as a successful deletion race", func() {
-			reconciler := fakeReconciler()
+			orphan := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "does-not-exist"}}
+			reconciler := fakeReconciler(orphan)
 			result, err := reconciler.Reconcile(ctx, ctrl.Request{
 				NamespacedName: types.NamespacedName{Name: "does-not-exist"},
 			})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result).To(Equal(ctrl.Result{}))
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: orphan.Name}, &corev1.Namespace{})).To(Succeed())
 		})
 
 		It("returns unexpected client failures", func() {
@@ -134,7 +228,7 @@ var _ = Describe("Tenant controller", func() {
 	})
 
 	Context("manager integration", Ordered, func() {
-		It("registers the Tenant watch and reconciles an API-server event without mutation", func() {
+		It("creates, repairs, and recreates a Namespace without deleting it with the Tenant", func() {
 			mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 				Scheme:  testScheme,
 				Metrics: metricsserver.Options{BindAddress: "0"},
@@ -159,9 +253,6 @@ var _ = Describe("Tenant controller", func() {
 			}()
 			Expect(mgr.GetCache().WaitForCacheSync(managerCtx)).To(BeTrue())
 
-			namespacesBefore := &corev1.NamespaceList{}
-			Expect(k8sClient.List(ctx, namespacesBefore)).To(Succeed())
-
 			tenant := tenantForTest(name)
 			Expect(k8sClient.Create(ctx, tenant)).To(Succeed())
 			created := tenant.DeepCopy()
@@ -176,9 +267,37 @@ var _ = Describe("Tenant controller", func() {
 			Expect(after.Finalizers).To(Equal(created.Finalizers))
 			Expect(after.ResourceVersion).To(Equal(created.ResourceVersion))
 
-			namespacesAfter := &corev1.NamespaceList{}
-			Expect(k8sClient.List(ctx, namespacesAfter)).To(Succeed())
-			Expect(namespacesAfter.Items).To(HaveLen(len(namespacesBefore.Items)))
+			namespace := &corev1.Namespace{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, types.NamespacedName{Name: name}, namespace)
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			Expect(namespace.Labels).To(HaveKeyWithValue(tenantTeamLabel, "payments"))
+			Expect(namespace.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, string(created.UID)))
+			Expect(namespace.OwnerReferences).To(BeEmpty())
+
+			namespace.Labels[tenantTeamLabel] = "wrong-team"
+			namespace.Labels["example.com/custom"] = "keep-me"
+			Expect(k8sClient.Update(ctx, namespace)).To(Succeed())
+			Eventually(func(g Gomega) {
+				current := &corev1.Namespace{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, current)).To(Succeed())
+				g.Expect(current.Labels).To(HaveKeyWithValue(tenantTeamLabel, "payments"))
+				g.Expect(current.Labels).To(HaveKeyWithValue("example.com/custom", "keep-me"))
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+
+			oldNamespaceUID := namespace.UID
+			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
+			Eventually(func(g Gomega) {
+				recreated := &corev1.Namespace{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, recreated)).To(Succeed())
+				g.Expect(recreated.UID).NotTo(Equal(oldNamespaceUID))
+				g.Expect(recreated.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, string(created.UID)))
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+
+			Expect(k8sClient.Delete(ctx, tenant)).To(Succeed())
+			Consistently(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &corev1.Namespace{})
+			}, 2*time.Second, 100*time.Millisecond).Should(Succeed())
 		})
 	})
 })
