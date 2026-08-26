@@ -22,9 +22,9 @@ Git desired state + Argo CD   PLANNED
    |
 Tenant CR                     IMPLEMENTED (Stage 1 API contract)
    |
-Go Tenant operator            IMPLEMENTED (Stage 2 observation loop)
+Go Tenant operator            IMPLEMENTED (Stage 4 capacity convergence)
    |
-Kubernetes runtime resources  NOT STARTED
+Kubernetes runtime resources  Namespace + capacity policy implemented
 ```
 
 During early operator development, maintainers may apply a Tenant CR with
@@ -86,15 +86,16 @@ spec:
   accessProfile: standard
 ```
 
-The CRD is cluster-scoped. Its scope does not make the manager namespaced; a
-future controller will require cluster-level observation and Namespace access.
+The CRD is cluster-scoped. Its scope does not make the manager namespaced; the
+controller uses cluster-level observation and Namespace access.
 See the [Tenant API reference](tenant-api.md) for required fields, defaults,
 mutability, status, and deliberately deferred fields.
 
 ## Profiles
 
-- Resource profiles (`small`, `medium`, `large`) will translate central policy
-  into `ResourceQuota` and `LimitRange`; numeric production values remain open.
+- Resource profiles (`small`, `medium`, `large`) translate compiled central
+  policy into `ResourceQuota` and `LimitRange`; see
+  [Tenant resource policy](resource-policy.md) for the initial values.
 - Network profiles (`restricted`, `internal`, `public-api`) may translate to
   default-deny, DNS, same-tenant, platform-ingress, and approved-egress rules.
 - Access profiles (`standard`, `read-only`, `elevated-operations`) will map

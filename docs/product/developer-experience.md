@@ -10,6 +10,14 @@ Environment          [ Production ]
 CAPACITY
 Resource Profile     [ Medium ]
 
+CPU requests          8
+Memory requests       16Gi
+CPU limits            16
+Memory limits         32Gi
+Pods                   75
+Container defaults    250m / 256Mi request
+                      1 CPU / 1Gi limit
+
 NETWORKING
 Network Profile      [ Restricted ]
 
@@ -23,6 +31,10 @@ The future Next.js UI captures high-level platform intent. It validates choices
 through the Go Platform API and does not generate CRDs or low-level Kubernetes
 manifests. The Tenant CRD is installed centrally once; each approved request
 eventually results in a Tenant CR through the GitOps write path.
+
+The capacity summary explains the centrally managed profile but does not turn
+its quantities into editable fields. Developers own the profile selection; the
+platform team owns its meaning.
 
 Project/workload membership and observability configuration are intentionally
 deferred from the initial Tenant identity. The canonical Tenant name is

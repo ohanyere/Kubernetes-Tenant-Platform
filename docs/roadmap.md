@@ -4,7 +4,7 @@
 - [x] Stage 1 — Tenant API / CRD
 - [x] Stage 2 — Basic Reconciliation Controller
 - [x] Stage 3 — Namespace Reconciliation
-- [ ] Stage 4 — ResourceQuota and LimitRange
+- [x] Stage 4 — ResourceQuota and LimitRange
 - [ ] Stage 5 — ServiceAccounts and RBAC
 - [ ] Stage 6 — NetworkPolicy Profiles
 - [ ] Stage 7 — Status and Conditions
@@ -26,4 +26,5 @@ Stage 1 deliberately fixes scope, identity, naming guidance, fields, validation,
 defaults, status, and compatibility for the first Tenant Kubernetes API. Stage
 2 adds the observation-only Tenant reconciliation loop. Stage 3 is the first
 stage to reconcile a Namespace. Stage 4 is the first stage authorized to add
-ResourceQuota or LimitRange policy.
+ResourceQuota or LimitRange policy. Stage 5 is the first stage authorized to
+translate access profiles into ServiceAccounts and Kubernetes RBAC.

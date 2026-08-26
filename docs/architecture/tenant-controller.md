@@ -5,8 +5,8 @@
 The Tenant CRD and Go API types define what a Tenant is. The controller defines
 what that desired state means operationally. Stage 1 taught the Kubernetes API
 to store and validate `platform.example.io/v1alpha1` Tenant resources. Stage 2
-adds a process that watches them. Stage 3 will add the first concrete outcome:
-Namespace reconciliation.
+adds a process that watches them. Stage 3 added Namespace reconciliation and
+Stage 4 adds centrally governed ResourceQuota and LimitRange convergence.
 
 Stage 2 was deliberately observation-only. Stage 3 adds Namespace convergence
 while still writing no Tenant status, annotations, finalizers, owner references,

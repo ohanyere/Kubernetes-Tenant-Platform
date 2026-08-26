@@ -7,8 +7,8 @@ The platform will use layered tests:
    tests against Kubernetes 1.35 envtest (implemented in Stage 1).
 3. `envtest` controller tests against real API server and etcd binaries
    (Tenant watch registration is implemented in Stage 2).
-4. Reconciliation tests, including repeated observation now and future drift
-   recovery once child resources exist.
+4. Reconciliation tests, including repeated convergence and drift recovery for
+   Namespace, ResourceQuota, and LimitRange resources.
 5. Finalizer and deletion-lifecycle tests.
 6. Failure injection for transient API, dependency, and cleanup failures.
 7. Kind or other isolated live-cluster acceptance tests.
