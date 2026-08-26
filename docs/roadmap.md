@@ -1,7 +1,7 @@
 # Roadmap
 
 - [x] Stage 0 — Architecture and Repository Foundation
-- [ ] Stage 1 — Tenant API / CRD
+- [x] Stage 1 — Tenant API / CRD
 - [ ] Stage 2 — Basic Reconciliation Controller
 - [ ] Stage 3 — Namespace Reconciliation
 - [ ] Stage 4 — ResourceQuota and LimitRange
@@ -22,6 +22,6 @@
 - [ ] Stage 19 — Live Kubernetes Acceptance
 - [ ] Stage 20 — Portfolio and Demo Hardening
 
-Stage 1 begins only after deliberate review of scope, identity, naming, fields,
-validation, defaults, status, and compatibility for the Tenant Kubernetes API.
-
+Stage 1 deliberately fixes scope, identity, naming guidance, fields, validation,
+defaults, status, and compatibility for the first Tenant Kubernetes API. Stage
+2 is the first stage authorized to add a Tenant reconciliation loop.

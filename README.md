@@ -19,7 +19,7 @@ Developer -> Next.js portal -> Go Platform API -> Git -> Argo CD
           -> Tenant custom resource -> Go operator -> Kubernetes resources
 ```
 
-Only the Go operator scaffold exists today. See
+The operator scaffold and Tenant API contract exist today. See
 [the architecture overview](docs/architecture/overview.md) for component status
 and boundaries.
 
@@ -54,19 +54,22 @@ tests/               Future cross-component and acceptance tests
 
 | Capability | Status |
 | --- | --- |
-| Stage 0 | **IMPLEMENTED** |
-| Tenant API | **NOT STARTED** |
+| Stage 0 | **COMPLETE** |
+| Tenant API | **IMPLEMENTED** |
 | Controller | **NOT STARTED** |
 | Portal | **PLANNED** |
 | Platform API | **PLANNED** |
 
-Stage 0 creates only the architecture and repository foundation. There is no
-Tenant CRD, Tenant API type, reconciler, portal, or Platform API implementation.
+Stage 1 adds the cluster-scoped `platform.example.io/v1alpha1` Tenant CRD and
+API-server tests. There is still no Tenant reconciler, runtime resource
+provisioning, portal, or Platform API implementation. See the
+[Tenant API reference](docs/architecture/tenant-api.md).
 
 ## Roadmap
 
-Work proceeds in deliberately separated stages. Stage 1 will design the Tenant
-API before generating code. See [the roadmap](docs/roadmap.md).
+Work proceeds in deliberately separated stages. Stage 2 will introduce basic
+reconciliation without broadening the Stage 1 API contract. See
+[the roadmap](docs/roadmap.md).
 
 ## Local prerequisites
 
@@ -78,7 +81,7 @@ Run `make help`, then `make validate` and `make test`.
 
 ## Evidence status
 
-Repository validation proves that Stage 0 boundaries exist and forbidden Stage
-1/application artifacts do not. It does not claim cluster acceptance, a working
-Tenant API, reconciliation, or user-facing functionality.
-
+Repository validation proves the Stage 0 boundaries and generated Tenant API
+contract. Envtest proves defaulting, validation, transition rules, cluster
+scope, and status-subresource behavior against a local API server and etcd. It
+does not claim reconciliation or user-facing functionality.

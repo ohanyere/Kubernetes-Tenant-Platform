@@ -20,7 +20,7 @@ Go Platform API               FUTURE
    | validate/authorize
 Git desired state + Argo CD   PLANNED
    |
-Tenant CR                     NOT STARTED (Stage 1)
+Tenant CR                     IMPLEMENTED (Stage 1 API contract)
    |
 Go Tenant operator            IMPLEMENTED NOW: scaffold only
    |
@@ -47,10 +47,10 @@ During early operator development, maintainers may apply a Tenant CR with
 The architectural placeholder is API group `platform.example.io`, version
 `v1alpha1`, kind `Tenant`.
 
-**API group naming: DECISION PENDING FINAL PUBLIC DOMAIN.** The Kubebuilder
-domain `example.io` and module `example.invalid/kubernetes-tenant-platform/operator`
-are conspicuous non-production placeholders. They must be replaced deliberately
-before public publication; neither represents a configured remote.
+The Stage 1 API group is `platform.example.io`. The Kubebuilder domain
+`example.io` and Go module `example.invalid/kubernetes-tenant-platform/operator`
+remain conspicuous reserved placeholders that must be replaced deliberately
+before public publication; the module path does not determine the API group.
 
 ## CRD versus CR
 
@@ -70,7 +70,7 @@ Tenant CRD
 The UI will never generate one CRD per tenant. Each accepted request eventually
 creates one Tenant CR against the centrally installed CRD.
 
-## Conceptual intent (not an API contract)
+## Tenant API intent
 
 ```yaml
 apiVersion: platform.example.io/v1alpha1
@@ -84,11 +84,12 @@ spec:
   resourceProfile: medium
   networkProfile: restricted
   accessProfile: standard
-  workloads:
-    - payment-api
 ```
 
-Stage 1 must scrutinize every field before any schema is generated.
+The CRD is cluster-scoped. Its scope does not make the manager namespaced; a
+future controller will require cluster-level observation and Namespace access.
+See the [Tenant API reference](tenant-api.md) for required fields, defaults,
+mutability, status, and deliberately deferred fields.
 
 ## Profiles
 
@@ -130,4 +131,3 @@ The future operator may need explicit permissions for Namespaces,
 ResourceQuotas, LimitRanges, Roles, RoleBindings, ServiceAccounts,
 NetworkPolicies, Events, and Tenant status/finalizers. Wildcard API groups,
 resources, and verbs are prohibited; exact access will be added with each stage.
-

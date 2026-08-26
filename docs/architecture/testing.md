@@ -3,7 +3,8 @@
 The platform will use layered tests:
 
 1. Unit tests for deterministic policy and mapping logic.
-2. API defaulting and validation tests once the API exists.
+2. API defaulting, validation, CEL transition, scope, and status-subresource
+   tests against Kubernetes 1.35 envtest (implemented in Stage 1).
 3. `envtest` controller tests against real API server and etcd binaries.
 4. Reconciliation tests, including repeated reconciliation and drift recovery.
 5. Finalizer and deletion-lifecycle tests.
@@ -13,4 +14,3 @@ The platform will use layered tests:
 
 Controller logic must not depend on access to a production cluster for feedback.
 Kubebuilder's generated envtest and e2e foundations are preserved in `operator/`.
-
