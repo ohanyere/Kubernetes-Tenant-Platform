@@ -1,0 +1,14 @@
+apiVersion: platform.example.io/v1alpha1
+kind: Tenant
+metadata:
+  labels:
+    app.kubernetes.io/name: operator
+    app.kubernetes.io/managed-by: kustomize
+  name: payments-production
+spec:
+  owner:
+    team: payments
+  environment: production
+  resourceProfile: medium
+  networkProfile: restricted
+  accessProfile: standard
