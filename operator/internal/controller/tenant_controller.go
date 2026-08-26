@@ -21,12 +21,14 @@ import (
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -49,6 +51,10 @@ const (
 	limitRangeName    = "tenant-defaults"
 	tenantRoleName    = "tenant-access"
 	tenantBindingName = "tenant-team-access"
+	defaultDenyName   = "tenant-default-deny"
+	allowDNSName      = "tenant-allow-dns"
+	allowLocalName    = "tenant-allow-local"
+	connectivityName  = "tenant-profile-connectivity"
 )
 
 // TenantReconciler converges the Namespace derived from each Tenant.
@@ -61,6 +67,7 @@ type TenantReconciler struct {
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;patch
 // +kubebuilder:rbac:groups="",resources=resourcequotas;limitranges,verbs=get;list;watch;create;patch
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;patch
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;patch
 
 // Reconcile reads the current Tenant intent and converges its derived Namespace.
 // A missing Tenant is an expected deletion race; other API failures are returned
@@ -106,6 +113,15 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 	if err := r.reconcileRoleBinding(ctx, &tenant); err != nil {
 		return ctrl.Result{}, err
+	}
+	networkPolicy, err := profile.ResolveNetworkPolicy(tenant.Spec.NetworkProfile, tenant.Spec.Owner.Team, tenant.Spec.Environment)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	for _, desired := range desiredNetworkPolicies(&tenant, networkPolicy) {
+		if err := r.reconcileNetworkPolicy(ctx, &tenant, desired); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	return ctrl.Result{}, nil
@@ -376,6 +392,67 @@ func desiredRoleBinding(tenant *platformv1alpha1.Tenant) *rbacv1.RoleBinding {
 	}
 }
 
+func (r *TenantReconciler) reconcileNetworkPolicy(ctx context.Context, tenant *platformv1alpha1.Tenant, desired *networkingv1.NetworkPolicy) error {
+	key := types.NamespacedName{Name: desired.Name, Namespace: desired.Namespace}
+	policy := &networkingv1.NetworkPolicy{}
+	if err := r.Get(ctx, key, policy); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return fmt.Errorf("get NetworkPolicy %q: %w", key, err)
+		}
+		if err := r.Create(ctx, desired); err == nil {
+			return nil
+		} else if !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create NetworkPolicy %q: %w", key, err)
+		}
+		if err := r.Get(ctx, key, policy); err != nil {
+			return fmt.Errorf("get NetworkPolicy %q after create race: %w", key, err)
+		}
+	}
+	if err := validateManagedObjectOwnership("NetworkPolicy", policy, tenant); err != nil {
+		return err
+	}
+	before := policy.DeepCopy()
+	reconcileDescriptiveMetadata(policy, tenant)
+	policy.Spec = *desired.Spec.DeepCopy()
+	if apiequality.Semantic.DeepEqual(before.Labels, policy.Labels) && apiequality.Semantic.DeepEqual(before.Spec, policy.Spec) {
+		return nil
+	}
+	if err := r.Patch(ctx, policy, client.MergeFrom(before)); err != nil {
+		return fmt.Errorf("patch NetworkPolicy %q: %w", key, err)
+	}
+	return nil
+}
+
+func desiredNetworkPolicies(tenant *platformv1alpha1.Tenant, connectivity profile.NetworkPolicySet) []*networkingv1.NetworkPolicy {
+	allPods := metav1.LabelSelector{}
+	policyTypes := []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress}
+	protocolUDP, protocolTCP := corev1.ProtocolUDP, corev1.ProtocolTCP
+	port53 := intstr.FromInt32(53)
+	dnsNamespace := &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": "kube-system"}}
+	localPods := &metav1.LabelSelector{}
+	return []*networkingv1.NetworkPolicy{
+		{ObjectMeta: managedObjectMeta(tenant, defaultDenyName, tenant.Name), Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: allPods, PolicyTypes: policyTypes,
+			Ingress: []networkingv1.NetworkPolicyIngressRule{}, Egress: []networkingv1.NetworkPolicyEgressRule{},
+		}},
+		{ObjectMeta: managedObjectMeta(tenant, allowDNSName, tenant.Name), Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: allPods, PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+			Egress: []networkingv1.NetworkPolicyEgressRule{{
+				To:    []networkingv1.NetworkPolicyPeer{{NamespaceSelector: dnsNamespace}},
+				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &protocolUDP, Port: &port53}, {Protocol: &protocolTCP, Port: &port53}},
+			}},
+		}},
+		{ObjectMeta: managedObjectMeta(tenant, allowLocalName, tenant.Name), Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: allPods, PolicyTypes: policyTypes,
+			Ingress: []networkingv1.NetworkPolicyIngressRule{{From: []networkingv1.NetworkPolicyPeer{{PodSelector: localPods}}}},
+			Egress:  []networkingv1.NetworkPolicyEgressRule{{To: []networkingv1.NetworkPolicyPeer{{PodSelector: localPods}}}},
+		}},
+		{ObjectMeta: managedObjectMeta(tenant, connectivityName, tenant.Name), Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: allPods, PolicyTypes: policyTypes, Ingress: connectivity.Ingress, Egress: connectivity.Egress,
+		}},
+	}
+}
+
 func requestsForManagedObject(_ context.Context, object client.Object) []reconcile.Request {
 	labels := object.GetLabels()
 	if labels[managedByLabel] != managedByValue || labels[tenantNameLabel] == "" {
@@ -393,6 +470,7 @@ func (r *TenantReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.LimitRange{}, handler.EnqueueRequestsFromMapFunc(requestsForManagedObject)).
 		Watches(&rbacv1.Role{}, handler.EnqueueRequestsFromMapFunc(requestsForManagedObject)).
 		Watches(&rbacv1.RoleBinding{}, handler.EnqueueRequestsFromMapFunc(requestsForManagedObject)).
+		Watches(&networkingv1.NetworkPolicy{}, handler.EnqueueRequestsFromMapFunc(requestsForManagedObject)).
 		Named("tenant").
 		Complete(r)
 }
