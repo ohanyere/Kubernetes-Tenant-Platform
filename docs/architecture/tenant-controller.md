@@ -8,10 +8,10 @@ to store and validate `platform.example.io/v1alpha1` Tenant resources. Stage 2
 adds a process that watches them. Stage 3 will add the first concrete outcome:
 Namespace reconciliation.
 
-Stage 2 is deliberately observation-only. It creates no child resources, writes
-no status, annotations, or finalizers, and emits no Kubernetes Events. Repeated
-reconciliation is therefore naturally idempotent and cannot falsely report a
-Tenant as ready before anything has been provisioned.
+Stage 2 was deliberately observation-only. Stage 3 adds Namespace convergence
+while still writing no Tenant status, annotations, finalizers, owner references,
+or Kubernetes Events. See [Namespace reconciliation](namespace-reconciliation.md)
+for its ownership and deletion-safety contract.
 
 ## Watch and queue model
 
@@ -52,10 +52,10 @@ Each invocation performs one bounded attempt:
 event -> queue -> request -> read desired object -> compare -> converge
 ```
 
-The compare and converge steps are intentionally empty in Stage 2. When a
-Tenant exists, the controller records bounded structured fields (`tenant`,
+When a Tenant exists, the controller records bounded structured fields (`tenant`,
 `team`, `environment`, `resourceProfile`, `networkProfile`, and
-`accessProfile`) and returns success with no forced requeue.
+`accessProfile`), converges its derived Namespace, and returns with no forced
+requeue.
 
 `NotFound` is also success. A queued object may be deleted before its current
 state is fetched, and retrying an object that no longer exists is unnecessary.
@@ -69,5 +69,5 @@ A Kubernetes controller is a level-based convergence loop, not an action
 handler. The wrong model is “a Created event means run CreateNamespace once.”
 The useful model is “this Tenant currently declares this desired state; observe
 reality and make it converge.” Later stages can therefore recover from drift,
-retries, manager restarts, duplicate events, and event reordering. Stage 2
-establishes this loop without prematurely implementing those resources.
+retries, manager restarts, duplicate events, and event reordering. Stage 3 first
+applies this model to Namespace existence and platform-owned metadata.
