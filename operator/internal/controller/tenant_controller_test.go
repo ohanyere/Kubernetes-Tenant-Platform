@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -83,6 +84,7 @@ func fakeReconciler(objects ...client.Object) *TenantReconciler {
 	testScheme := runtime.NewScheme()
 	Expect(platformv1alpha1.AddToScheme(testScheme)).To(Succeed())
 	Expect(corev1.AddToScheme(testScheme)).To(Succeed())
+	Expect(rbacv1.AddToScheme(testScheme)).To(Succeed())
 	for _, object := range objects {
 		if tenant, ok := object.(*platformv1alpha1.Tenant); ok && tenant.UID == "" {
 			tenant.UID = types.UID("uid-" + tenant.Name)
@@ -130,10 +132,17 @@ var _ = Describe("Tenant controller", func() {
 			limits := &corev1.LimitRange{}
 			Expect(reconciler.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: tenant.Name}, limits)).To(Succeed())
 			Expect(limits.OwnerReferences).To(BeEmpty())
+			role := &rbacv1.Role{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: tenant.Name}, role)).To(Succeed())
+			binding := &rbacv1.RoleBinding{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: tenant.Name}, binding)).To(Succeed())
+			Expect(binding.Subjects).To(Equal([]rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "tenant-platform:team:payments"}}))
 
 			namespaceVersion := namespace.ResourceVersion
 			quotaVersion := quota.ResourceVersion
 			limitsVersion := limits.ResourceVersion
+			roleVersion := role.ResourceVersion
+			bindingVersion := binding.ResourceVersion
 			for range 10 {
 				result, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 				Expect(err).NotTo(HaveOccurred())
@@ -146,6 +155,10 @@ var _ = Describe("Tenant controller", func() {
 			Expect(quota.ResourceVersion).To(Equal(quotaVersion))
 			Expect(reconciler.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: tenant.Name}, limits)).To(Succeed())
 			Expect(limits.ResourceVersion).To(Equal(limitsVersion))
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: tenant.Name}, role)).To(Succeed())
+			Expect(role.ResourceVersion).To(Equal(roleVersion))
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: tenant.Name}, binding)).To(Succeed())
+			Expect(binding.ResourceVersion).To(Equal(bindingVersion))
 		})
 
 		It("repairs descriptive metadata while preserving unrelated metadata", func() {
@@ -358,6 +371,92 @@ var _ = Describe("Tenant controller", func() {
 		})
 	})
 
+	Context("team access reconciliation", func() {
+		It("updates and downsizes Role rules while keeping the Group binding stable", func() {
+			tenant := tenantForTest("access-profile")
+			tenant.Spec.AccessProfile = platformv1alpha1.AccessProfileReadOnly
+			reconciler := fakeReconciler(tenant)
+			request := ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+
+			binding := &rbacv1.RoleBinding{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: tenant.Name}, binding)).To(Succeed())
+			bindingVersion := binding.ResourceVersion
+			Expect(binding.Subjects).To(Equal(desiredRoleBinding(tenant).Subjects))
+
+			current := &platformv1alpha1.Tenant{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, current)).To(Succeed())
+			current.Spec.AccessProfile = platformv1alpha1.AccessProfileElevatedOperations
+			Expect(reconciler.Update(ctx, current)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			elevated, _ := profile.ResolveAccessPolicy(platformv1alpha1.AccessProfileElevatedOperations)
+			role := &rbacv1.Role{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: tenant.Name}, role)).To(Succeed())
+			Expect(apiequality.Semantic.DeepEqual(role.Rules, elevated.Rules)).To(BeTrue())
+
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, current)).To(Succeed())
+			current.Spec.AccessProfile = platformv1alpha1.AccessProfileReadOnly
+			Expect(reconciler.Update(ctx, current)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			readOnly, _ := profile.ResolveAccessPolicy(platformv1alpha1.AccessProfileReadOnly)
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: tenant.Name}, role)).To(Succeed())
+			Expect(apiequality.Semantic.DeepEqual(role.Rules, readOnly.Rules)).To(BeTrue())
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: tenant.Name}, binding)).To(Succeed())
+			Expect(binding.ResourceVersion).To(Equal(bindingVersion))
+		})
+
+		It("repairs Role and subject drift while preserving metadata", func() {
+			tenant := tenantForTest("access-drift")
+			reconciler := fakeReconciler(tenant)
+			request := ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			role := &rbacv1.Role{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: tenant.Name}, role)).To(Succeed())
+			role.Rules = append(role.Rules, rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"*"}})
+			role.Labels["example.com/custom"] = "keep-me"
+			Expect(reconciler.Update(ctx, role)).To(Succeed())
+			binding := &rbacv1.RoleBinding{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: tenant.Name}, binding)).To(Succeed())
+			binding.Subjects = []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: "someone"}}
+			binding.Annotations["example.com/note"] = "keep-me"
+			Expect(reconciler.Update(ctx, binding)).To(Succeed())
+
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			policy, _ := profile.ResolveAccessPolicy(tenant.Spec.AccessProfile)
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: tenant.Name}, role)).To(Succeed())
+			Expect(apiequality.Semantic.DeepEqual(role.Rules, policy.Rules)).To(BeTrue())
+			Expect(role.Labels).To(HaveKeyWithValue("example.com/custom", "keep-me"))
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: tenant.Name}, binding)).To(Succeed())
+			Expect(binding.Subjects).To(Equal(desiredRoleBinding(tenant).Subjects))
+			Expect(binding.Annotations).To(HaveKeyWithValue("example.com/note", "keep-me"))
+		})
+
+		It("rejects unmanaged RBAC and immutable roleRef conflicts", func() {
+			tenant := tenantForTest("role-conflict")
+			tenant.UID = types.UID("uid-" + tenant.Name)
+			capacity, _ := profile.ResolveResourcePolicy(tenant.Spec.ResourceProfile)
+			unmanagedRole := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: tenantRoleName, Namespace: tenant.Name}}
+			reconciler := fakeReconciler(tenant, desiredNamespace(tenant), desiredResourceQuota(tenant, capacity), desiredLimitRange(tenant, capacity), unmanagedRole)
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("Role")))
+
+			bindingTenant := tenantForTest("binding-conflict")
+			bindingTenant.UID = types.UID("uid-" + bindingTenant.Name)
+			capacity, _ = profile.ResolveResourcePolicy(bindingTenant.Spec.ResourceProfile)
+			access, _ := profile.ResolveAccessPolicy(bindingTenant.Spec.AccessProfile)
+			wrongRef := desiredRoleBinding(bindingTenant)
+			wrongRef.RoleRef.Name = "other-role"
+			reconciler = fakeReconciler(bindingTenant, desiredNamespace(bindingTenant), desiredResourceQuota(bindingTenant, capacity), desiredLimitRange(bindingTenant, capacity), desiredRole(bindingTenant, access), wrongRef)
+			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: bindingTenant.Name}})
+			Expect(err).To(MatchError(ContainSubstring("roleRef conflicts")))
+		})
+	})
+
 	Context("manager integration", Ordered, func() {
 		It("creates, repairs, and recreates a Namespace without deleting it with the Tenant", func() {
 			mgr, err := ctrl.NewManager(cfg, ctrl.Options{
@@ -433,10 +532,20 @@ var _ = Describe("Tenant controller", func() {
 			Eventually(func() error {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: name}, limits)
 			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			role := &rbacv1.Role{}
+			binding := &rbacv1.RoleBinding{}
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: name}, role)
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: name}, binding)
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			Expect(binding.Subjects).To(Equal(desiredRoleBinding(created).Subjects))
 
 			currentTenant := &platformv1alpha1.Tenant{}
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, currentTenant)).To(Succeed())
 			currentTenant.Spec.ResourceProfile = platformv1alpha1.ResourceProfileLarge
+			currentTenant.Spec.AccessProfile = platformv1alpha1.AccessProfileElevatedOperations
 			Expect(k8sClient.Update(ctx, currentTenant)).To(Succeed())
 			largePolicy, err := profile.ResolveResourcePolicy(platformv1alpha1.ResourceProfileLarge)
 			Expect(err).NotTo(HaveOccurred())
@@ -444,6 +553,13 @@ var _ = Describe("Tenant controller", func() {
 				current := &corev1.ResourceQuota{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: name}, current)).To(Succeed())
 				g.Expect(apiequality.Semantic.DeepEqual(current.Spec.Hard, largePolicy.Quota)).To(BeTrue())
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			elevatedPolicy, err := profile.ResolveAccessPolicy(platformv1alpha1.AccessProfileElevatedOperations)
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func(g Gomega) {
+				current := &rbacv1.Role{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: name}, current)).To(Succeed())
+				g.Expect(apiequality.Semantic.DeepEqual(current.Rules, elevatedPolicy.Rules)).To(BeTrue())
 			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
 
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: name}, quota)).To(Succeed())
@@ -460,12 +576,27 @@ var _ = Describe("Tenant controller", func() {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: name}, &corev1.LimitRange{})
 			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
 
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: name}, role)).To(Succeed())
+			role.Rules = nil
+			Expect(k8sClient.Update(ctx, role)).To(Succeed())
+			Eventually(func(g Gomega) {
+				current := &rbacv1.Role{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: name}, current)).To(Succeed())
+				g.Expect(apiequality.Semantic.DeepEqual(current.Rules, elevatedPolicy.Rules)).To(BeTrue())
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, binding)).To(Succeed())
+			Eventually(func() error {
+				return k8sClient.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: name}, &rbacv1.RoleBinding{})
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+
 			Expect(k8sClient.Delete(ctx, currentTenant)).To(Succeed())
 			Consistently(func() error {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &corev1.Namespace{})
 			}, 2*time.Second, 100*time.Millisecond).Should(Succeed())
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: name}, &corev1.ResourceQuota{})).To(Succeed())
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: limitRangeName, Namespace: name}, &corev1.LimitRange{})).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: name}, &rbacv1.Role{})).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: tenantBindingName, Namespace: name}, &rbacv1.RoleBinding{})).To(Succeed())
 		})
 	})
 })
