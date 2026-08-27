@@ -35,8 +35,13 @@ rules:
   verbs:
   - get
   - list
-  - patch
   - watch
+- apiGroups:
+  - platform.example.io
+  resources:
+  - tenants/finalizers
+  verbs:
+  - update
 - apiGroups:
   - platform.example.io
   resources:

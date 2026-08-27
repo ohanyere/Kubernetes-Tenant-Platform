@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -75,20 +76,36 @@ const (
 const (
 	tenantFinalizer               = "platform.example.io/tenant-protection"
 	deletionApprovalUIDAnnotation = "platform.example.io/deletion-approved-uid"
+	namespaceDeletionPollInterval = 2 * time.Second
 )
 
-type ownershipConflictError struct{ err error }
+type ownershipState string
 
-func (e *ownershipConflictError) Error() string { return e.err.Error() }
-func (e *ownershipConflictError) Unwrap() error { return e.err }
+const (
+	ownershipOwned     ownershipState = "Owned"
+	ownershipUnmanaged ownershipState = "Unmanaged"
+	ownershipConflict  ownershipState = "Conflict"
+)
+
+type ownershipConflictError struct {
+	kind  string
+	name  string
+	state ownershipState
+}
+
+func (e *ownershipConflictError) Error() string {
+	return fmt.Sprintf("%s %q ownership conflict: %s", e.kind, e.name, e.state)
+}
 
 // TenantReconciler converges the Namespace derived from each Tenant.
 type TenantReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	APIReader client.Reader
+	Scheme    *runtime.Scheme
 }
 
-// +kubebuilder:rbac:groups=platform.example.io,resources=tenants,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=platform.example.io,resources=tenants,verbs=get;list;watch
+// +kubebuilder:rbac:groups=platform.example.io,resources=tenants/finalizers,verbs=update
 // +kubebuilder:rbac:groups=platform.example.io,resources=tenants/status,verbs=patch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;patch;delete
 // +kubebuilder:rbac:groups="",resources=resourcequotas;limitranges,verbs=get;list;watch;create;patch;delete
@@ -148,16 +165,14 @@ func hasFinalizer(tenant *platformv1alpha1.Tenant, finalizer string) bool {
 }
 
 func (r *TenantReconciler) addTenantFinalizer(ctx context.Context, tenant *platformv1alpha1.Tenant) error {
-	before := tenant.DeepCopy()
 	tenant.Finalizers = append(tenant.Finalizers, tenantFinalizer)
-	if err := r.Patch(ctx, tenant, client.MergeFrom(before)); err != nil {
+	if err := r.Update(ctx, tenant); err != nil {
 		return fmt.Errorf("add finalizer to Tenant %q: %w", tenant.Name, err)
 	}
 	return nil
 }
 
 func (r *TenantReconciler) removeTenantFinalizer(ctx context.Context, tenant *platformv1alpha1.Tenant) error {
-	before := tenant.DeepCopy()
 	finalizers := tenant.Finalizers[:0]
 	for _, current := range tenant.Finalizers {
 		if current != tenantFinalizer {
@@ -165,7 +180,7 @@ func (r *TenantReconciler) removeTenantFinalizer(ctx context.Context, tenant *pl
 		}
 	}
 	tenant.Finalizers = finalizers
-	if err := r.Patch(ctx, tenant, client.MergeFrom(before)); err != nil {
+	if err := r.Update(ctx, tenant); err != nil {
 		return fmt.Errorf("remove finalizer from Tenant %q: %w", tenant.Name, err)
 	}
 	return nil
@@ -199,13 +214,13 @@ func (r *TenantReconciler) finalizeTenant(ctx context.Context, tenant *platformv
 		return ctrl.Result{}, err
 	}
 	if deletedChild {
-		return ctrl.Result{Requeue: true}, nil
+		return ctrl.Result{RequeueAfter: namespaceDeletionPollInterval}, nil
 	}
 	if resources.namespace != nil {
-		if err := r.Delete(ctx, resources.namespace); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.deleteExactObject(ctx, resources.namespace); err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, fmt.Errorf("delete Namespace %q: %w", resources.namespace.Name, err)
 		}
-		return ctrl.Result{Requeue: true}, nil
+		return ctrl.Result{RequeueAfter: namespaceDeletionPollInterval}, nil
 	}
 	return ctrl.Result{}, r.removeTenantFinalizer(ctx, tenant)
 }
@@ -268,7 +283,11 @@ func (r *TenantReconciler) preflightDeletion(ctx context.Context, tenant *platfo
 }
 
 func (r *TenantReconciler) getOwnedDeletionResource(ctx context.Context, tenant *platformv1alpha1.Tenant, kind string, key types.NamespacedName, object client.Object) (bool, error) {
-	if err := r.Get(ctx, key, object); err != nil {
+	reader := r.APIReader
+	if reader == nil {
+		reader = r.Client
+	}
+	if err := reader.Get(ctx, key, object); err != nil {
 		if apierrors.IsNotFound(err) {
 			return false, nil
 		}
@@ -283,12 +302,20 @@ func (r *TenantReconciler) getOwnedDeletionResource(ctx context.Context, tenant 
 func (r *TenantReconciler) deleteManagedChildren(ctx context.Context, resources deletionResources) (bool, error) {
 	deleted := false
 	for _, object := range resources.children {
-		if err := r.Delete(ctx, object); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.deleteExactObject(ctx, object); err != nil && !apierrors.IsNotFound(err) {
 			return false, fmt.Errorf("delete %T %q: %w", object, client.ObjectKeyFromObject(object), err)
 		}
 		deleted = true
 	}
 	return deleted, nil
+}
+
+func (r *TenantReconciler) deleteExactObject(ctx context.Context, object client.Object) error {
+	uid := object.GetUID()
+	if uid == "" {
+		return r.Delete(ctx, object)
+	}
+	return r.Delete(ctx, object, client.Preconditions{UID: &uid})
 }
 
 func (r *TenantReconciler) reconcileCapabilities(ctx context.Context, tenant *platformv1alpha1.Tenant, status *reconcileStatus) error {
@@ -498,12 +525,7 @@ func managedObjectMeta(tenant *platformv1alpha1.Tenant, name, namespace string) 
 }
 
 func validateNamespaceOwnership(namespace *corev1.Namespace, tenant *platformv1alpha1.Tenant) error {
-	if namespace.Labels[managedByLabel] != managedByValue ||
-		namespace.Labels[tenantNameLabel] != tenant.Name ||
-		namespace.Annotations[tenantUIDAnnot] != string(tenant.UID) {
-		return &ownershipConflictError{err: fmt.Errorf("Namespace %q ownership conflicts with Tenant %q UID %q", namespace.Name, tenant.Name, tenant.UID)}
-	}
-	return nil
+	return validateManagedObjectOwnership("Namespace", namespace, tenant)
 }
 
 func setMapValue(values *map[string]string, key, value string) {
@@ -604,12 +626,23 @@ func desiredLimitItems(policy profile.ResourcePolicy) []corev1.LimitRangeItem {
 }
 
 func validateManagedObjectOwnership(kind string, object client.Object, tenant *platformv1alpha1.Tenant) error {
-	if object.GetLabels()[managedByLabel] != managedByValue ||
-		object.GetLabels()[tenantNameLabel] != tenant.Name ||
-		object.GetAnnotations()[tenantUIDAnnot] != string(tenant.UID) {
-		return &ownershipConflictError{err: fmt.Errorf("%s %q ownership conflicts with Tenant %q UID %q", kind, object.GetName(), tenant.Name, tenant.UID)}
+	state := classifyManagedObjectOwnership(object, tenant)
+	if state != ownershipOwned {
+		return &ownershipConflictError{kind: kind, name: object.GetName(), state: state}
 	}
 	return nil
+}
+
+func classifyManagedObjectOwnership(object client.Object, tenant *platformv1alpha1.Tenant) ownershipState {
+	labels, annotations := object.GetLabels(), object.GetAnnotations()
+	manager, tenantName, tenantUID := labels[managedByLabel], labels[tenantNameLabel], annotations[tenantUIDAnnot]
+	if manager == "" && tenantName == "" && tenantUID == "" {
+		return ownershipUnmanaged
+	}
+	if manager == managedByValue && tenantName == tenant.Name && tenantUID == string(tenant.UID) {
+		return ownershipOwned
+	}
+	return ownershipConflict
 }
 
 func reconcileDescriptiveMetadata(object client.Object, tenant *platformv1alpha1.Tenant) {
@@ -680,7 +713,7 @@ func (r *TenantReconciler) reconcileRoleBinding(ctx context.Context, tenant *pla
 	}
 	desired := desiredRoleBinding(tenant)
 	if binding.RoleRef != desired.RoleRef {
-		return &ownershipConflictError{err: fmt.Errorf("RoleBinding %q roleRef conflicts with platform role %q", key, tenantRoleName)}
+		return &ownershipConflictError{kind: "RoleBinding", name: binding.Name, state: ownershipConflict}
 	}
 	before := binding.DeepCopy()
 	reconcileDescriptiveMetadata(binding, tenant)
