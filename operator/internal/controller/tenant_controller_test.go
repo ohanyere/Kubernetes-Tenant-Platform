@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -61,12 +63,92 @@ type observingClient struct {
 
 type recordingDeleteClient struct {
 	client.Client
-	deleted []client.ObjectKey
+	deleted       []client.ObjectKey
+	preconditions []*metav1.Preconditions
 }
 
 func (c *recordingDeleteClient) Delete(ctx context.Context, object client.Object, opts ...client.DeleteOption) error {
 	c.deleted = append(c.deleted, client.ObjectKeyFromObject(object))
+	options := (&client.DeleteOptions{}).ApplyOptions(opts)
+	c.preconditions = append(c.preconditions, options.Preconditions)
 	return c.Client.Delete(ctx, object, opts...)
+}
+
+type countingReader struct {
+	client.Reader
+	gets int
+}
+
+func (r *countingReader) Get(ctx context.Context, key client.ObjectKey, object client.Object, opts ...client.GetOption) error {
+	r.gets++
+	return r.Reader.Get(ctx, key, object, opts...)
+}
+
+type writeCountingClient struct {
+	client.Client
+	creates, updates, patches, deletes, statusWrites int
+}
+
+func (c *writeCountingClient) Create(ctx context.Context, object client.Object, opts ...client.CreateOption) error {
+	c.creates++
+	return c.Client.Create(ctx, object, opts...)
+}
+func (c *writeCountingClient) Update(ctx context.Context, object client.Object, opts ...client.UpdateOption) error {
+	c.updates++
+	return c.Client.Update(ctx, object, opts...)
+}
+func (c *writeCountingClient) Patch(ctx context.Context, object client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	c.patches++
+	return c.Client.Patch(ctx, object, patch, opts...)
+}
+func (c *writeCountingClient) Delete(ctx context.Context, object client.Object, opts ...client.DeleteOption) error {
+	c.deletes++
+	return c.Client.Delete(ctx, object, opts...)
+}
+func (c *writeCountingClient) Status() client.SubResourceWriter {
+	return &countingStatusWriter{SubResourceWriter: c.Client.Status(), writes: &c.statusWrites}
+}
+func (c *writeCountingClient) totalWrites() int {
+	return c.creates + c.updates + c.patches + c.deletes + c.statusWrites
+}
+
+type countingStatusWriter struct {
+	client.SubResourceWriter
+	writes *int
+}
+
+func (w *countingStatusWriter) Create(ctx context.Context, object client.Object, subResource client.Object, opts ...client.SubResourceCreateOption) error {
+	(*w.writes)++
+	return w.SubResourceWriter.Create(ctx, object, subResource, opts...)
+}
+func (w *countingStatusWriter) Update(ctx context.Context, object client.Object, opts ...client.SubResourceUpdateOption) error {
+	(*w.writes)++
+	return w.SubResourceWriter.Update(ctx, object, opts...)
+}
+func (w *countingStatusWriter) Patch(ctx context.Context, object client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+	(*w.writes)++
+	return w.SubResourceWriter.Patch(ctx, object, patch, opts...)
+}
+
+type createRaceClient struct {
+	client.Client
+	key      client.ObjectKey
+	missOnce bool
+}
+
+func (c *createRaceClient) Get(ctx context.Context, key client.ObjectKey, object client.Object, opts ...client.GetOption) error {
+	if _, ok := object.(*corev1.ResourceQuota); ok && key == c.key && !c.missOnce {
+		c.missOnce = true
+		return apierrors.NewNotFound(schema.GroupResource{Resource: "resourcequotas"}, key.Name)
+	}
+	return c.Client.Get(ctx, key, object, opts...)
+}
+
+func (c *createRaceClient) Create(ctx context.Context, object client.Object, opts ...client.CreateOption) error {
+	if _, ok := object.(*corev1.ResourceQuota); ok && client.ObjectKeyFromObject(object) == c.key && c.missOnce {
+		return apierrors.NewAlreadyExists(schema.GroupResource{Resource: "resourcequotas"}, c.key.Name)
+	}
+	return c.Client.Create(ctx, object, opts...)
 }
 
 func (c *observingClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -103,10 +185,8 @@ func fakeReconciler(objects ...client.Object) *TenantReconciler {
 			tenant.UID = types.UID("uid-" + tenant.Name)
 		}
 	}
-	return &TenantReconciler{
-		Client: fake.NewClientBuilder().WithScheme(testScheme).WithStatusSubresource(&platformv1alpha1.Tenant{}).WithObjects(objects...).Build(),
-		Scheme: testScheme,
-	}
+	testClient := fake.NewClientBuilder().WithScheme(testScheme).WithStatusSubresource(&platformv1alpha1.Tenant{}).WithObjects(objects...).Build()
+	return &TenantReconciler{Client: testClient, APIReader: testClient, Scheme: testScheme}
 }
 
 func tenantCondition(tenant *platformv1alpha1.Tenant, conditionType string) *metav1.Condition {
@@ -182,11 +262,14 @@ var _ = Describe("Tenant controller", func() {
 			limitsVersion := limits.ResourceVersion
 			roleVersion := role.ResourceVersion
 			bindingVersion := binding.ResourceVersion
+			writeCounter := &writeCountingClient{Client: reconciler.Client}
+			reconciler.Client = writeCounter
 			for range 10 {
 				result, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(result).To(Equal(ctrl.Result{}))
 			}
+			Expect(writeCounter.totalWrites()).To(BeZero())
 			unchanged := &corev1.Namespace{}
 			Expect(reconciler.Get(ctx, key, unchanged)).To(Succeed())
 			Expect(unchanged.ResourceVersion).To(Equal(namespaceVersion))
@@ -232,7 +315,7 @@ var _ = Describe("Tenant controller", func() {
 			reconciler := fakeReconciler(tenant, namespace)
 
 			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: tenant.Name}})
-			Expect(err).To(MatchError(ContainSubstring("ownership conflicts")))
+			Expect(err).To(MatchError(ContainSubstring("ownership conflict")))
 			after := &corev1.Namespace{}
 			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, after)).To(Succeed())
 			Expect(after.Labels).To(BeEmpty())
@@ -256,7 +339,7 @@ var _ = Describe("Tenant controller", func() {
 			reconciler := fakeReconciler(tenant, namespace)
 
 			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: tenant.Name}})
-			Expect(err).To(MatchError(ContainSubstring("ownership conflicts")))
+			Expect(err).To(MatchError(ContainSubstring("ownership conflict")))
 			after := &corev1.Namespace{}
 			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, after)).To(Succeed())
 			Expect(after.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, "different-uid"))
@@ -421,7 +504,7 @@ var _ = Describe("Tenant controller", func() {
 			wrongUIDQuota.Annotations[tenantUIDAnnot] = "different-uid"
 			reconciler = fakeReconciler(uidTenant, desiredNamespace(uidTenant), wrongUIDQuota)
 			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: uidTenant.Name}})
-			Expect(err).To(MatchError(ContainSubstring("ownership conflicts")))
+			Expect(err).To(MatchError(ContainSubstring("ownership conflict")))
 			Expect(wrongUIDQuota.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, "different-uid"))
 		})
 	})
@@ -578,7 +661,74 @@ var _ = Describe("Tenant controller", func() {
 			wrongUID.Annotations[tenantUIDAnnot] = "different-uid"
 			reconciler = fakeReconciler(tenant, desiredNamespace(tenant), desiredResourceQuota(tenant, capacity), desiredLimitRange(tenant, capacity), desiredRole(tenant, access), desiredRoleBinding(tenant), wrongUID)
 			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}})
-			Expect(err).To(MatchError(ContainSubstring("ownership conflicts")))
+			Expect(err).To(MatchError(ContainSubstring("ownership conflict")))
+		})
+	})
+
+	Context("reconciliation hardening", func() {
+		It("classifies owned, unmanaged, and conflicting resources consistently", func() {
+			tenant := tenantForTest("ownership-contract")
+			tenant.UID = types.UID("tenant-uid")
+			owned := desiredNamespace(tenant)
+			Expect(classifyManagedObjectOwnership(owned, tenant)).To(Equal(ownershipOwned))
+			Expect(classifyManagedObjectOwnership(&corev1.Namespace{}, tenant)).To(Equal(ownershipUnmanaged))
+			owned.Annotations[tenantUIDAnnot] = "different-uid"
+			Expect(classifyManagedObjectOwnership(owned, tenant)).To(Equal(ownershipConflict))
+		})
+
+		It("handles a create race only after refetching and validating ownership", func() {
+			for _, managed := range []bool{true, false} {
+				tenant := tenantForTest(fmt.Sprintf("create-race-%t", managed))
+				tenant.UID = types.UID("uid-" + tenant.Name)
+				capacity, _ := profile.ResolveResourcePolicy(tenant.Spec.ResourceProfile)
+				quota := desiredResourceQuota(tenant, capacity)
+				if !managed {
+					quota.Labels = nil
+					quota.Annotations = nil
+				}
+				reconciler := fakeReconciler(tenant, desiredNamespace(tenant), quota)
+				raceClient := &createRaceClient{Client: reconciler.Client, key: client.ObjectKeyFromObject(quota)}
+				reconciler.Client = raceClient
+				_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: tenant.Name}})
+				if managed {
+					Expect(err).NotTo(HaveOccurred())
+				} else {
+					Expect(err).To(MatchError(ContainSubstring("ownership conflict")))
+				}
+			}
+		})
+
+		It("uses fresh reads and UID preconditions for destructive decisions", func() {
+			tenant := tenantForTest("strong-read-delete")
+			tenant.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicyDelete
+			reconciler := fakeReconciler(tenant)
+			key := client.ObjectKey{Name: tenant.Name}
+			request := ctrl.Request{NamespacedName: key}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			current := &platformv1alpha1.Tenant{}
+			Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+			if current.Annotations == nil {
+				current.Annotations = map[string]string{}
+			}
+			current.Annotations[deletionApprovalUIDAnnotation] = string(current.UID)
+			Expect(reconciler.Update(ctx, current)).To(Succeed())
+			Expect(reconciler.Delete(ctx, current)).To(Succeed())
+			freshReader := &countingReader{Reader: reconciler.Client}
+			recorder := &recordingDeleteClient{Client: reconciler.Client}
+			reconciler.APIReader = freshReader
+			reconciler.Client = recorder
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(freshReader.gets).To(Equal(9))
+
+			object := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "uid-precondition", Namespace: tenant.Name, UID: types.UID("object-uid")}}
+			Expect(recorder.Client.Create(ctx, object)).To(Succeed())
+			Expect(reconciler.deleteExactObject(ctx, object)).To(Succeed())
+			Expect(recorder.preconditions).NotTo(BeEmpty())
+			precondition := recorder.preconditions[len(recorder.preconditions)-1]
+			Expect(precondition).NotTo(BeNil())
+			Expect(*precondition.UID).To(Equal(types.UID("object-uid")))
 		})
 	})
 
@@ -718,6 +868,16 @@ var _ = Describe("Tenant controller", func() {
 				Expect(tenantCondition(current, platformv1alpha1.ConditionReady).Reason).To(Equal(reasonDeletionApprovalRequired))
 				Expect(current.Finalizers).To(ContainElement(tenantFinalizer))
 				Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, &corev1.Namespace{})).To(Succeed())
+				wantSpec := current.Spec
+				writeCounter := &writeCountingClient{Client: reconciler.Client}
+				reconciler.Client = writeCounter
+				for range 5 {
+					_, err = reconciler.Reconcile(ctx, request)
+					Expect(err).NotTo(HaveOccurred())
+				}
+				Expect(writeCounter.totalWrites()).To(BeZero())
+				Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+				Expect(current.Spec).To(Equal(wantSpec))
 			}
 		})
 
@@ -737,20 +897,25 @@ var _ = Describe("Tenant controller", func() {
 			current.Annotations[deletionApprovalUIDAnnotation] = string(current.UID)
 			Expect(reconciler.Update(ctx, current)).To(Succeed())
 			baseClient := reconciler.Client
+			quotaKey := client.ObjectKey{Name: resourceQuotaName, Namespace: tenant.Name}
+			quota := &corev1.ResourceQuota{}
+			Expect(baseClient.Get(ctx, quotaKey, quota)).To(Succeed())
+			Expect(baseClient.Delete(ctx, quota)).To(Succeed())
 			Expect(baseClient.Delete(ctx, current)).To(Succeed())
 			recorder := &recordingDeleteClient{Client: baseClient}
 			reconciler.Client = recorder
 
 			result, err := reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.Requeue).To(BeTrue())
-			Expect(recorder.deleted).To(HaveLen(8))
+			Expect(result.RequeueAfter).To(Equal(namespaceDeletionPollInterval))
+			Expect(recorder.deleted).To(HaveLen(7))
 			Expect(recorder.deleted).NotTo(ContainElement(key))
+			Expect(apierrors.IsNotFound(baseClient.Get(ctx, quotaKey, &corev1.ResourceQuota{}))).To(BeTrue())
 			result, err = reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.Requeue).To(BeTrue())
-			Expect(recorder.deleted).To(HaveLen(9))
-			Expect(recorder.deleted[8]).To(Equal(key))
+			Expect(result.RequeueAfter).To(Equal(namespaceDeletionPollInterval))
+			Expect(recorder.deleted).To(HaveLen(8))
+			Expect(recorder.deleted[7]).To(Equal(key))
 			_, err = reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(apierrors.IsNotFound(reconciler.Get(ctx, key, &platformv1alpha1.Tenant{}))).To(BeTrue())
@@ -786,6 +951,11 @@ var _ = Describe("Tenant controller", func() {
 			Expect(reconciler.Get(ctx, key, current)).To(Succeed())
 			Expect(current.Status.Phase).To(Equal(platformv1alpha1.TenantPhaseTerminating))
 			Expect(tenantCondition(current, platformv1alpha1.ConditionReady).Reason).To(Equal(reasonDeletionBlocked))
+			writeCounter := &writeCountingClient{Client: recorder.Client}
+			reconciler.Client = writeCounter
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).To(HaveOccurred())
+			Expect(writeCounter.totalWrites()).To(BeZero())
 		})
 	})
 
@@ -804,7 +974,7 @@ var _ = Describe("Tenant controller", func() {
 				tenantName: name,
 				observed:   observed,
 			}
-			reconciler := &TenantReconciler{Client: trackingClient, Scheme: mgr.GetScheme()}
+			reconciler := &TenantReconciler{Client: trackingClient, APIReader: mgr.GetAPIReader(), Scheme: mgr.GetScheme()}
 			Expect(reconciler.SetupWithManager(mgr)).To(Succeed())
 
 			managerCtx, stopManager := context.WithCancel(ctx)
