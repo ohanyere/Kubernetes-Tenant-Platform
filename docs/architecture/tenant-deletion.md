@@ -31,6 +31,23 @@ The controlled workflow is: select `delete`, review consequences, write the
 current UID approval, and only then request deletion. UI and Platform API
 support remain future work.
 
+## Delete admission gate
+
+A validating admission webhook now fails fast on Tenant DELETE requests. Retain
+deletion is admitted without approval. Delete policy is admitted only when the
+approval annotation exactly matches the persisted Tenant UID; missing, empty,
+stale, and wrong-UID approvals are rejected before `deletionTimestamp` is set.
+
+```text
+write UID approval -> DELETE request -> validating webhook -> deletionTimestamp
+-> finalizer -> fresh ownership preflight -> UID-protected cleanup
+```
+
+This webhook only admits or rejects the API request. It performs no cleanup and
+makes no API calls. The controller repeats the same approval check as an
+authoritative defense, then preserves the Stage 9 fresh-read preflight,
+Namespace-last ordering, and UID delete preconditions.
+
 ## Finalization algorithm
 
 Normal reconciliation installs the single

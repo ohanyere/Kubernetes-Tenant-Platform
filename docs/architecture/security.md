@@ -18,3 +18,10 @@ Stage 0 establishes boundaries, not an authentication implementation.
 Threat modeling and concrete identity mappings are required before production
 authorization or elevated operations are implemented.
 
+Stage 10's UID-bound delete approval is lifecycle intent, not complete
+authorization. It proves destructive deletion was prepared for this exact
+Tenant instance, but it does not prove the caller is organizationally authorized
+to approve production deletion. Anyone granted metadata authority capable of
+writing the annotation remains inside this trust boundary. A future Platform API
+and enterprise authorization design must constrain who may approve and request
+destructive deletion.
