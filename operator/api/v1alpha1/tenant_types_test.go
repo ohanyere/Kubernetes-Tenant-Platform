@@ -88,6 +88,8 @@ func TestTenantConstants(t *testing.T) {
 		"access standard":         string(AccessProfileStandard),
 		"access read only":        string(AccessProfileReadOnly),
 		"access elevated":         string(AccessProfileElevatedOperations),
+		"deletion retain":         string(TenantDeletionPolicyRetain),
+		"deletion delete":         string(TenantDeletionPolicyDelete),
 		"phase pending":           string(TenantPhasePending),
 		"phase provisioning":      string(TenantPhaseProvisioning),
 		"phase ready":             string(TenantPhaseReady),
@@ -101,6 +103,7 @@ func TestTenantConstants(t *testing.T) {
 		"network restricted": "restricted", "network internal": "internal",
 		"network public API": "public-api", "access standard": "standard",
 		"access read only": "read-only", "access elevated": "elevated-operations",
+		"deletion retain": "retain", "deletion delete": "delete",
 		"phase pending": "Pending", "phase provisioning": "Provisioning",
 		"phase ready": "Ready", "phase degraded": "Degraded",
 		"phase terminating": "Terminating",
@@ -128,9 +131,10 @@ func TestAPIServerDefaultsMinimalTenant(t *testing.T) {
 	}
 	if got.Spec.ResourceProfile != ResourceProfileSmall ||
 		got.Spec.NetworkProfile != NetworkProfileRestricted ||
-		got.Spec.AccessProfile != AccessProfileStandard {
-		t.Errorf("API defaults = (%q, %q, %q), want (small, restricted, standard)",
-			got.Spec.ResourceProfile, got.Spec.NetworkProfile, got.Spec.AccessProfile)
+		got.Spec.AccessProfile != AccessProfileStandard ||
+		got.Spec.DeletionPolicy != TenantDeletionPolicyRetain {
+		t.Errorf("API defaults = (%q, %q, %q, %q), want (small, restricted, standard, retain)",
+			got.Spec.ResourceProfile, got.Spec.NetworkProfile, got.Spec.AccessProfile, got.Spec.DeletionPolicy)
 	}
 }
 
@@ -143,6 +147,7 @@ func TestAPIServerRejectsInvalidValues(t *testing.T) {
 		{"resource profile", func(v *Tenant) { v.Spec.ResourceProfile = "enormous" }},
 		{"network profile", func(v *Tenant) { v.Spec.NetworkProfile = "unrestricted" }},
 		{"access profile", func(v *Tenant) { v.Spec.AccessProfile = "root" }},
+		{"deletion policy", func(v *Tenant) { v.Spec.DeletionPolicy = "destroy-now" }},
 		{"uppercase team", func(v *Tenant) { v.Spec.Owner.Team = "PAYMENTS" }},
 		{"team with spaces", func(v *Tenant) { v.Spec.Owner.Team = "payments team" }},
 		{"team with underscore", func(v *Tenant) { v.Spec.Owner.Team = "payments_team" }},
@@ -231,6 +236,17 @@ func TestAPIServerEnforcesMutabilityContract(t *testing.T) {
 		tenant.Spec.AccessProfile = AccessProfileReadOnly
 		if err := testClient.Update(ctx, tenant); err != nil {
 			t.Fatalf("update mutable profiles: %v", err)
+		}
+	})
+
+	t.Run("deletion policy is mutable", func(t *testing.T) {
+		tenant := minimalTenant("mutable-deletion-policy")
+		if err := testClient.Create(ctx, tenant); err != nil {
+			t.Fatalf("create Tenant: %v", err)
+		}
+		tenant.Spec.DeletionPolicy = TenantDeletionPolicyDelete
+		if err := testClient.Update(ctx, tenant); err != nil {
+			t.Fatalf("update deletion policy: %v", err)
 		}
 	})
 }

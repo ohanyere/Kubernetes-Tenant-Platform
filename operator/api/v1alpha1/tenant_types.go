@@ -71,6 +71,16 @@ const (
 	AccessProfileElevatedOperations AccessProfile = "elevated-operations"
 )
 
+// TenantDeletionPolicy controls whether managed resources are retained or
+// destroyed after a Tenant is deleted.
+// +kubebuilder:validation:Enum=retain;delete
+type TenantDeletionPolicy string
+
+const (
+	TenantDeletionPolicyRetain TenantDeletionPolicy = "retain"
+	TenantDeletionPolicyDelete TenantDeletionPolicy = "delete"
+)
+
 // TenantPhase summarizes controller-owned lifecycle state. Conditions provide
 // detailed facts and remain the primary machine-readable health model.
 // +kubebuilder:validation:Enum=Pending;Provisioning;Ready;Degraded;Terminating
@@ -119,6 +129,12 @@ type TenantSpec struct {
 	// groups, service accounts, or RoleBinding subjects.
 	// +kubebuilder:default=standard
 	AccessProfile AccessProfile `json:"accessProfile,omitempty"`
+
+	// DeletionPolicy controls the fate of managed resources when this Tenant is
+	// deleted. Retain is the fail-safe default; destructive deletion also requires
+	// a UID-bound approval annotation.
+	// +kubebuilder:default=retain
+	DeletionPolicy TenantDeletionPolicy `json:"deletionPolicy,omitempty"`
 }
 
 // TenantStatus contains controller-owned observations.

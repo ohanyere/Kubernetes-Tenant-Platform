@@ -72,6 +72,16 @@ spec:
                 - read-only
                 - elevated-operations
                 type: string
+              deletionPolicy:
+                default: retain
+                description: |-
+                  DeletionPolicy controls the fate of managed resources when this Tenant is
+                  deleted. Retain is the fail-safe default; destructive deletion also requires
+                  a UID-bound approval annotation.
+                enum:
+                - retain
+                - delete
+                type: string
               environment:
                 description: |-
                   Environment identifies the Tenant's lifecycle and security context. It is

@@ -12,3 +12,4 @@ spec:
   resourceProfile: medium
   networkProfile: restricted
   accessProfile: standard
+  deletionPolicy: retain
