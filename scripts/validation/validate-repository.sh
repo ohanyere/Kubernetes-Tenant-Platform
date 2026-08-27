@@ -34,6 +34,7 @@ required_files=(
   docs/architecture/resource-policy.md
   docs/architecture/access-control.md
   docs/architecture/network-isolation.md
+  docs/architecture/tenant-status.md
   docs/product/developer-experience.md docs/product/tenant-platform.md
   docs/adr/README.md docs/roadmap.md
 )
@@ -75,4 +76,5 @@ fi
 ./scripts/validation/validate-resource-policy.sh
 ./scripts/validation/validate-access-control.sh
 ./scripts/validation/validate-network-policy.sh
-printf 'Stage 0-6 repository boundaries and module validation passed.\n'
+./scripts/validation/validate-tenant-status.sh
+printf 'Stage 0-7 repository boundaries and module validation passed.\n'

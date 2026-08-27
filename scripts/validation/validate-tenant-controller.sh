@@ -62,6 +62,12 @@ rules:
   - list
   - watch
 - apiGroups:
+  - platform.example.io
+  resources:
+  - tenants/status
+  verbs:
+  - patch
+- apiGroups:
   - rbac.authorization.k8s.io
   resources:
   - rolebindings
@@ -72,11 +78,11 @@ rules:
   - list
   - patch
   - watch'
-[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 6 Tenant network contract'
+[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 7 Tenant status contract'
 
-if git grep -nE 'Owns\(&.*Namespace|Status\(\)\.(Update|Patch)|tenants/status|tenants/finalizers|RequeueAfter|AddFinalizer|SetControllerReference|NewWebhookManagedBy' -- \
+if git grep -nE 'Owns\(&.*Namespace|tenants/finalizers|RequeueAfter|AddFinalizer|SetControllerReference|NewWebhookManagedBy' -- \
   operator/internal/controller operator/cmd operator/config/rbac/role.yaml; then
-	fail 'controller contains forbidden ownership, status/finalizer, polling, or webhook behavior'
+	fail 'controller contains forbidden ownership, finalizer, polling, or webhook behavior'
 fi
 
 if grep -Eq '  - (serviceaccounts|clusterroles|clusterrolebindings)' "$role"; then

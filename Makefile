@@ -1,17 +1,17 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help status validate test generate manifests tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check
+.PHONY: help status validate test generate manifests tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check
 
 help: ## Show available root orchestration targets
 	@awk 'BEGIN {FS = ":.*## "; printf "Kubernetes Tenant Platform targets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 status: ## Show stage, branch, remote, and worktree status
-	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: COMPLETE\nStage 3: COMPLETE\nStage 4: COMPLETE\nStage 5: COMPLETE\nStage 6: IMPLEMENTED\nStage 7: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
+	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: COMPLETE\nStage 3: COMPLETE\nStage 4: COMPLETE\nStage 5: COMPLETE\nStage 6: COMPLETE\nStage 7: IMPLEMENTED\nStage 8: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
 	@printf 'Branch: '; git branch --show-current
 	@printf 'Remotes:\n'; git remote -v
 	@git status --short --branch
 
-validate: tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check ## Validate repository, API, and controller contracts
+validate: tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check ## Validate repository, API, and controller contracts
 	@./scripts/validation/validate-repository.sh
 
 test: ## Run operator tests through the Kubebuilder Makefile
@@ -40,3 +40,6 @@ access-control-check: ## Validate Stage 5 group identity, access profiles, and R
 
 network-policy-check: ## Validate Stage 6 isolation profiles, policies, and RBAC
 	@./scripts/validation/validate-network-policy.sh
+
+tenant-status-check: ## Validate Stage 7 capability status, generation semantics, and RBAC
+	@./scripts/validation/validate-tenant-status.sh

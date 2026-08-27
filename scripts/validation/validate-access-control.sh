@@ -29,7 +29,7 @@ fi
 if grep -Eq '"(secrets|bind|escalate|impersonate|\*)"' "$policy"; then
   fail 'access profiles contain forbidden privileges or Secrets access'
 fi
-if grep -Eq '^  - (delete|deletecollection|update|\*)$|^  - (serviceaccounts|clusterroles|clusterrolebindings)$|tenants/(status|finalizers)' "$role"; then
+if grep -Eq '^  - (delete|deletecollection|update|\*)$|^  - (serviceaccounts|clusterroles|clusterrolebindings)$|tenants/finalizers' "$role"; then
   fail 'generated manager RBAC exceeds Stage 6'
 fi
 
