@@ -42,6 +42,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
+	"example.invalid/kubernetes-tenant-platform/operator/internal/lifecycle"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/profile"
 )
 
@@ -711,7 +712,7 @@ var _ = Describe("Tenant controller", func() {
 			if current.Annotations == nil {
 				current.Annotations = map[string]string{}
 			}
-			current.Annotations[deletionApprovalUIDAnnotation] = string(current.UID)
+			current.Annotations[lifecycle.DeletionApprovalUIDAnnotation] = string(current.UID)
 			Expect(reconciler.Update(ctx, current)).To(Succeed())
 			Expect(reconciler.Delete(ctx, current)).To(Succeed())
 			freshReader := &countingReader{Reader: reconciler.Client}
@@ -857,7 +858,7 @@ var _ = Describe("Tenant controller", func() {
 					if current.Annotations == nil {
 						current.Annotations = map[string]string{}
 					}
-					current.Annotations[deletionApprovalUIDAnnotation] = approval
+					current.Annotations[lifecycle.DeletionApprovalUIDAnnotation] = approval
 					Expect(reconciler.Update(ctx, current)).To(Succeed())
 				}
 				Expect(reconciler.Delete(ctx, current)).To(Succeed())
@@ -894,7 +895,7 @@ var _ = Describe("Tenant controller", func() {
 			if current.Annotations == nil {
 				current.Annotations = map[string]string{}
 			}
-			current.Annotations[deletionApprovalUIDAnnotation] = string(current.UID)
+			current.Annotations[lifecycle.DeletionApprovalUIDAnnotation] = string(current.UID)
 			Expect(reconciler.Update(ctx, current)).To(Succeed())
 			baseClient := reconciler.Client
 			quotaKey := client.ObjectKey{Name: resourceQuotaName, Namespace: tenant.Name}
@@ -939,7 +940,7 @@ var _ = Describe("Tenant controller", func() {
 			if current.Annotations == nil {
 				current.Annotations = map[string]string{}
 			}
-			current.Annotations[deletionApprovalUIDAnnotation] = string(current.UID)
+			current.Annotations[lifecycle.DeletionApprovalUIDAnnotation] = string(current.UID)
 			Expect(reconciler.Update(ctx, current)).To(Succeed())
 			baseClient := reconciler.Client
 			Expect(baseClient.Delete(ctx, current)).To(Succeed())
@@ -1173,7 +1174,7 @@ var _ = Describe("Tenant controller", func() {
 			if conflictedTenant.Annotations == nil {
 				conflictedTenant.Annotations = map[string]string{}
 			}
-			conflictedTenant.Annotations[deletionApprovalUIDAnnotation] = string(conflictedTenant.UID)
+			conflictedTenant.Annotations[lifecycle.DeletionApprovalUIDAnnotation] = string(conflictedTenant.UID)
 			Expect(k8sClient.Update(ctx, conflictedTenant)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, conflictedTenant)).To(Succeed())
 			Eventually(func() bool {
