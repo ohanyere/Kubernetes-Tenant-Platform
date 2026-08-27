@@ -1,8 +1,8 @@
 # Tenant API
 
-Stage 1 defines one Kubernetes API: cluster-scoped
-`platform.example.io/v1alpha1`, kind `Tenant`. It defines tenancy intent and
-status shape only. There is no Tenant controller or resource provisioning yet.
+The platform defines one Kubernetes API: cluster-scoped
+`platform.example.io/v1alpha1`, kind `Tenant`. It carries tenancy intent and a
+controller-owned status contract implemented through Stage 7.
 
 ## Scope and identity
 
@@ -82,12 +82,13 @@ configuration.
 | `namespace` | Concrete associated Namespace, as output only |
 | `conditions` | Detailed reconciliation facts using `metav1.Condition` |
 
-Conditions use Kubernetes list-map semantics keyed by `type`. Expected future
-condition types are `Ready`, `NamespaceReady`, `QuotaReady`, `RBACReady`, and
-`NetworkReady`. Phase is only a summary: for example, `Provisioning` with
-`NamespaceReady=True` and `RBACReady=False` is more useful than a phase alone.
-No controller manufactures status values in Stage 1. The `/status` subresource
-exists so future status updates remain separate from spec writes.
+Conditions use Kubernetes list-map semantics keyed by `type`. The contract is
+`NamespaceReady`, `CapacityReady`, `AccessReady`, `NetworkReady`, and `Ready`.
+These describe platform capabilities rather than individual children: Capacity
+covers quota and limits, while Access covers the Role and RoleBinding. Stage 7
+owns these observations and patches `/status` separately from spec writes.
+Developers never submit controller-owned status through self service. See
+[Tenant status](tenant-status.md) for dependency and generation semantics.
 
 ## API evolution
 

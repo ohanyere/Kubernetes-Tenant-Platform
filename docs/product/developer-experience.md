@@ -66,3 +66,8 @@ than enforced irreversibly in the alpha CRD.
 The Tenant detail experience will show conditions, events, quota information,
 network and access profiles, and authorized lifecycle actions. Readiness comes
 from control-plane status, never merely from an HTTP 200 response.
+
+The future detail view should present overall status plus Namespace, Capacity,
+Access, and Networking readiness alongside the selected profiles. If desired
+and observed generations differ, it should say the latest changes are still
+reconciling even when the previous `Ready` condition was true.

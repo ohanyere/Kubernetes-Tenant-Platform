@@ -7,7 +7,7 @@
 - [x] Stage 4 — ResourceQuota and LimitRange
 - [x] Stage 5 — Group-Based Access and RBAC
 - [x] Stage 6 — NetworkPolicy Profiles
-- [ ] Stage 7 — Status and Conditions
+- [x] Stage 7 — Status and Conditions
 - [ ] Stage 8 — Finalizers and Deletion Lifecycle
 - [ ] Stage 9 — Drift Recovery and Idempotency Hardening
 - [ ] Stage 10 — Validation and Defaulting Webhooks

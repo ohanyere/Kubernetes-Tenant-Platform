@@ -56,20 +56,19 @@ tests/               Future cross-component and acceptance tests
 | --- | --- |
 | Stage 0 | **COMPLETE** |
 | Tenant API | **IMPLEMENTED** |
-| Controller | **NOT STARTED** |
+| Tenant controller (Stages 2–7) | **IMPLEMENTED** |
 | Portal | **PLANNED** |
 | Platform API | **PLANNED** |
 
-Stage 1 adds the cluster-scoped `platform.example.io/v1alpha1` Tenant CRD and
-API-server tests. There is still no Tenant reconciler, runtime resource
-provisioning, portal, or Platform API implementation. See the
-[Tenant API reference](docs/architecture/tenant-api.md).
+Stages 1–7 add the cluster-scoped Tenant API and reconcile its Namespace,
+capacity, group access, network isolation, and capability-oriented status.
+There is still no deletion lifecycle, portal, or Platform API implementation.
+See the [Tenant API reference](docs/architecture/tenant-api.md).
 
 ## Roadmap
 
-Work proceeds in deliberately separated stages. Stage 2 will introduce basic
-reconciliation without broadening the Stage 1 API contract. See
-[the roadmap](docs/roadmap.md).
+Work proceeds in deliberately separated stages. Stage 8 will introduce the
+guarded finalizer and deletion lifecycle. See [the roadmap](docs/roadmap.md).
 
 ## Local prerequisites
 
