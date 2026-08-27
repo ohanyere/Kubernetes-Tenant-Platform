@@ -60,12 +60,21 @@ const (
 )
 
 const (
-	reasonReconciled         = "Reconciled"
-	reasonOwnershipConflict  = "OwnershipConflict"
-	reasonReconcileError     = "ReconcileError"
-	reasonDependencyNotReady = "DependencyNotReady"
-	reasonComponentsReady    = "ComponentsReady"
-	reasonComponentsNotReady = "ComponentsNotReady"
+	reasonReconciled               = "Reconciled"
+	reasonOwnershipConflict        = "OwnershipConflict"
+	reasonReconcileError           = "ReconcileError"
+	reasonDependencyNotReady       = "DependencyNotReady"
+	reasonComponentsReady          = "ComponentsReady"
+	reasonComponentsNotReady       = "ComponentsNotReady"
+	reasonDeletionApprovalRequired = "DeletionApprovalRequired"
+	reasonDeletionInProgress       = "DeletionInProgress"
+	reasonResourcesRetained        = "ResourcesRetained"
+	reasonDeletionBlocked          = "DeletionBlocked"
+)
+
+const (
+	tenantFinalizer               = "platform.example.io/tenant-protection"
+	deletionApprovalUIDAnnotation = "platform.example.io/deletion-approved-uid"
 )
 
 type ownershipConflictError struct{ err error }
@@ -79,12 +88,12 @@ type TenantReconciler struct {
 	Scheme *runtime.Scheme
 }
 
-// +kubebuilder:rbac:groups=platform.example.io,resources=tenants,verbs=get;list;watch
+// +kubebuilder:rbac:groups=platform.example.io,resources=tenants,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=platform.example.io,resources=tenants/status,verbs=patch
-// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;patch
-// +kubebuilder:rbac:groups="",resources=resourcequotas;limitranges,verbs=get;list;watch;create;patch
-// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;patch
-// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;patch
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups="",resources=resourcequotas;limitranges,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;patch;delete
 
 // Reconcile reads the current Tenant intent and converges its derived Namespace.
 // A missing Tenant is an expected deletion race; other API failures are returned
@@ -107,6 +116,14 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		"networkProfile", tenant.Spec.NetworkProfile,
 		"accessProfile", tenant.Spec.AccessProfile,
 	)
+	if !tenant.DeletionTimestamp.IsZero() {
+		return r.finalizeTenant(ctx, &tenant)
+	}
+	if !hasFinalizer(&tenant, tenantFinalizer) {
+		if err := r.addTenantFinalizer(ctx, &tenant); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 
 	before := tenant.DeepCopy()
 	status := newReconcileStatus(&tenant)
@@ -119,6 +136,159 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, errors.Join(reconcileErr, fmt.Errorf("patch Tenant %q status: %w", tenant.Name, err))
 	}
 	return ctrl.Result{}, reconcileErr
+}
+
+func hasFinalizer(tenant *platformv1alpha1.Tenant, finalizer string) bool {
+	for _, current := range tenant.Finalizers {
+		if current == finalizer {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *TenantReconciler) addTenantFinalizer(ctx context.Context, tenant *platformv1alpha1.Tenant) error {
+	before := tenant.DeepCopy()
+	tenant.Finalizers = append(tenant.Finalizers, tenantFinalizer)
+	if err := r.Patch(ctx, tenant, client.MergeFrom(before)); err != nil {
+		return fmt.Errorf("add finalizer to Tenant %q: %w", tenant.Name, err)
+	}
+	return nil
+}
+
+func (r *TenantReconciler) removeTenantFinalizer(ctx context.Context, tenant *platformv1alpha1.Tenant) error {
+	before := tenant.DeepCopy()
+	finalizers := tenant.Finalizers[:0]
+	for _, current := range tenant.Finalizers {
+		if current != tenantFinalizer {
+			finalizers = append(finalizers, current)
+		}
+	}
+	tenant.Finalizers = finalizers
+	if err := r.Patch(ctx, tenant, client.MergeFrom(before)); err != nil {
+		return fmt.Errorf("remove finalizer from Tenant %q: %w", tenant.Name, err)
+	}
+	return nil
+}
+
+func (r *TenantReconciler) finalizeTenant(ctx context.Context, tenant *platformv1alpha1.Tenant) (ctrl.Result, error) {
+	if !hasFinalizer(tenant, tenantFinalizer) {
+		return ctrl.Result{}, nil
+	}
+	if tenant.Spec.DeletionPolicy != platformv1alpha1.TenantDeletionPolicyDelete {
+		if err := r.patchTerminatingStatus(ctx, tenant, reasonResourcesRetained, "Managed resources are retained by policy."); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, r.removeTenantFinalizer(ctx, tenant)
+	}
+	if tenant.Annotations[deletionApprovalUIDAnnotation] != string(tenant.UID) {
+		return ctrl.Result{}, r.patchTerminatingStatus(ctx, tenant, reasonDeletionApprovalRequired, "Deletion requires approval bound to this Tenant UID.")
+	}
+
+	resources, err := r.preflightDeletion(ctx, tenant)
+	if err != nil {
+		statusErr := r.patchTerminatingStatus(ctx, tenant, reasonDeletionBlocked, "Deletion is blocked by a resource ownership conflict or API error.")
+		return ctrl.Result{}, errors.Join(err, statusErr)
+	}
+	if err := r.patchTerminatingStatus(ctx, tenant, reasonDeletionInProgress, "Approved managed-resource deletion is in progress."); err != nil {
+		return ctrl.Result{}, err
+	}
+
+	deletedChild, err := r.deleteManagedChildren(ctx, resources)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if deletedChild {
+		return ctrl.Result{Requeue: true}, nil
+	}
+	if resources.namespace != nil {
+		if err := r.Delete(ctx, resources.namespace); err != nil && !apierrors.IsNotFound(err) {
+			return ctrl.Result{}, fmt.Errorf("delete Namespace %q: %w", resources.namespace.Name, err)
+		}
+		return ctrl.Result{Requeue: true}, nil
+	}
+	return ctrl.Result{}, r.removeTenantFinalizer(ctx, tenant)
+}
+
+func (r *TenantReconciler) patchTerminatingStatus(ctx context.Context, tenant *platformv1alpha1.Tenant, reason, message string) error {
+	before := tenant.DeepCopy()
+	tenant.Status.ObservedGeneration = tenant.Generation
+	tenant.Status.Phase = platformv1alpha1.TenantPhaseTerminating
+	meta.SetStatusCondition(&tenant.Status.Conditions, metav1.Condition{
+		Type: platformv1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+		ObservedGeneration: tenant.Generation, Reason: reason, Message: message,
+	})
+	if apiequality.Semantic.DeepEqual(before.Status, tenant.Status) {
+		return nil
+	}
+	if err := r.Status().Patch(ctx, tenant, client.MergeFrom(before)); err != nil {
+		return fmt.Errorf("patch terminating Tenant %q status: %w", tenant.Name, err)
+	}
+	return nil
+}
+
+type deletionResources struct {
+	namespace *corev1.Namespace
+	children  []client.Object
+}
+
+func (r *TenantReconciler) preflightDeletion(ctx context.Context, tenant *platformv1alpha1.Tenant) (deletionResources, error) {
+	resources := deletionResources{}
+	namespace := &corev1.Namespace{}
+	if exists, err := r.getOwnedDeletionResource(ctx, tenant, "Namespace", types.NamespacedName{Name: tenant.Name}, namespace); err != nil {
+		return resources, err
+	} else if exists {
+		resources.namespace = namespace
+	}
+
+	candidates := []struct {
+		kind string
+		key  types.NamespacedName
+		obj  client.Object
+	}{
+		{"ResourceQuota", types.NamespacedName{Name: resourceQuotaName, Namespace: tenant.Name}, &corev1.ResourceQuota{}},
+		{"LimitRange", types.NamespacedName{Name: limitRangeName, Namespace: tenant.Name}, &corev1.LimitRange{}},
+		{"Role", types.NamespacedName{Name: tenantRoleName, Namespace: tenant.Name}, &rbacv1.Role{}},
+		{"RoleBinding", types.NamespacedName{Name: tenantBindingName, Namespace: tenant.Name}, &rbacv1.RoleBinding{}},
+		{"NetworkPolicy", types.NamespacedName{Name: defaultDenyName, Namespace: tenant.Name}, &networkingv1.NetworkPolicy{}},
+		{"NetworkPolicy", types.NamespacedName{Name: allowDNSName, Namespace: tenant.Name}, &networkingv1.NetworkPolicy{}},
+		{"NetworkPolicy", types.NamespacedName{Name: allowLocalName, Namespace: tenant.Name}, &networkingv1.NetworkPolicy{}},
+		{"NetworkPolicy", types.NamespacedName{Name: connectivityName, Namespace: tenant.Name}, &networkingv1.NetworkPolicy{}},
+	}
+	for _, candidate := range candidates {
+		exists, err := r.getOwnedDeletionResource(ctx, tenant, candidate.kind, candidate.key, candidate.obj)
+		if err != nil {
+			return deletionResources{}, err
+		}
+		if exists {
+			resources.children = append(resources.children, candidate.obj)
+		}
+	}
+	return resources, nil
+}
+
+func (r *TenantReconciler) getOwnedDeletionResource(ctx context.Context, tenant *platformv1alpha1.Tenant, kind string, key types.NamespacedName, object client.Object) (bool, error) {
+	if err := r.Get(ctx, key, object); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("preflight get %s %q: %w", kind, key, err)
+	}
+	if err := validateManagedObjectOwnership(kind, object, tenant); err != nil {
+		return false, fmt.Errorf("deletion preflight: %w", err)
+	}
+	return true, nil
+}
+
+func (r *TenantReconciler) deleteManagedChildren(ctx context.Context, resources deletionResources) (bool, error) {
+	deleted := false
+	for _, object := range resources.children {
+		if err := r.Delete(ctx, object); err != nil && !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("delete %T %q: %w", object, client.ObjectKeyFromObject(object), err)
+		}
+		deleted = true
+	}
+	return deleted, nil
 }
 
 func (r *TenantReconciler) reconcileCapabilities(ctx context.Context, tenant *platformv1alpha1.Tenant, status *reconcileStatus) error {
