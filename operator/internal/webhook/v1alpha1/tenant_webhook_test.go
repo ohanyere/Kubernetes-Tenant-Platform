@@ -9,11 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/lifecycle"
+	platformmetrics "example.invalid/kubernetes-tenant-platform/operator/internal/metrics"
 )
 
 func TestTenantValidateDelete(t *testing.T) {
@@ -52,6 +55,28 @@ func TestTenantValidateDelete(t *testing.T) {
 				t.Fatal("ValidateDelete mutated Tenant")
 			}
 		})
+	}
+}
+
+func TestTenantDeleteAdmissionRejectionMetric(t *testing.T) {
+	validator := &TenantCustomValidator{}
+	counter := platformmetrics.AdmissionRejectionsCollector().WithLabelValues(platformmetrics.ReasonApprovalMissing)
+	before := testutil.ToFloat64(counter)
+	rejected := &platformv1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{UID: "tenant-a"}, Spec: platformv1alpha1.TenantSpec{DeletionPolicy: platformv1alpha1.TenantDeletionPolicyDelete}}
+	if _, err := validator.ValidateDelete(context.Background(), rejected); err == nil {
+		t.Fatal("unapproved DELETE was accepted")
+	}
+	afterRejection := testutil.ToFloat64(counter)
+	if afterRejection != before+1 {
+		t.Fatalf("rejection delta = %v, want 1", afterRejection-before)
+	}
+	approved := rejected.DeepCopy()
+	approved.Annotations = map[string]string{lifecycle.DeletionApprovalUIDAnnotation: string(approved.UID)}
+	if _, err := validator.ValidateDelete(context.Background(), approved); err != nil {
+		t.Fatalf("approved DELETE rejected: %v", err)
+	}
+	if afterApproval := testutil.ToFloat64(counter); afterApproval != afterRejection {
+		t.Fatalf("approved DELETE changed rejection counter by %v", afterApproval-afterRejection)
 	}
 }
 
