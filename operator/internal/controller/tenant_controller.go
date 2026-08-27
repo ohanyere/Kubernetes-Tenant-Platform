@@ -40,6 +40,7 @@ import (
 
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/identity"
+	"example.invalid/kubernetes-tenant-platform/operator/internal/lifecycle"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/profile"
 )
 
@@ -75,7 +76,6 @@ const (
 
 const (
 	tenantFinalizer               = "platform.example.io/tenant-protection"
-	deletionApprovalUIDAnnotation = "platform.example.io/deletion-approved-uid"
 	namespaceDeletionPollInterval = 2 * time.Second
 )
 
@@ -196,7 +196,7 @@ func (r *TenantReconciler) finalizeTenant(ctx context.Context, tenant *platformv
 		}
 		return ctrl.Result{}, r.removeTenantFinalizer(ctx, tenant)
 	}
-	if tenant.Annotations[deletionApprovalUIDAnnotation] != string(tenant.UID) {
+	if !lifecycle.DestructiveDeletionApproved(tenant) {
 		return ctrl.Result{}, r.patchTerminatingStatus(ctx, tenant, reasonDeletionApprovalRequired, "Deletion requires approval bound to this Tenant UID.")
 	}
 
