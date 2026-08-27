@@ -93,9 +93,18 @@ func fakeReconciler(objects ...client.Object) *TenantReconciler {
 		}
 	}
 	return &TenantReconciler{
-		Client: fake.NewClientBuilder().WithScheme(testScheme).WithObjects(objects...).Build(),
+		Client: fake.NewClientBuilder().WithScheme(testScheme).WithStatusSubresource(&platformv1alpha1.Tenant{}).WithObjects(objects...).Build(),
 		Scheme: testScheme,
 	}
+}
+
+func tenantCondition(tenant *platformv1alpha1.Tenant, conditionType string) *metav1.Condition {
+	for index := range tenant.Status.Conditions {
+		if tenant.Status.Conditions[index].Type == conditionType {
+			return &tenant.Status.Conditions[index]
+		}
+	}
+	return nil
 }
 
 var _ = Describe("Tenant controller", func() {
@@ -115,10 +124,20 @@ var _ = Describe("Tenant controller", func() {
 			after := &platformv1alpha1.Tenant{}
 			Expect(reconciler.Get(ctx, key, after)).To(Succeed())
 			Expect(after.Spec).To(Equal(before.Spec))
-			Expect(after.Status).To(Equal(before.Status))
+			Expect(after.Status.ObservedGeneration).To(Equal(after.Generation))
+			Expect(after.Status.Phase).To(Equal(platformv1alpha1.TenantPhaseReady))
+			Expect(after.Status.Namespace).To(Equal(tenant.Name))
+			Expect(after.Status.Conditions).To(HaveLen(5))
+			for _, conditionType := range conditionOrder {
+				condition := tenantCondition(after, conditionType)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+				Expect(condition.ObservedGeneration).To(Equal(after.Generation))
+			}
 			Expect(after.Annotations).To(Equal(before.Annotations))
 			Expect(after.Finalizers).To(Equal(before.Finalizers))
-			Expect(after.ResourceVersion).To(Equal(before.ResourceVersion))
+			statusVersion := after.ResourceVersion
+			readyTransition := tenantCondition(after, platformv1alpha1.ConditionReady).LastTransitionTime
 
 			namespace := &corev1.Namespace{}
 			Expect(reconciler.Get(ctx, key, namespace)).To(Succeed())
@@ -172,6 +191,9 @@ var _ = Describe("Tenant controller", func() {
 			for _, policy := range policies.Items {
 				Expect(policy.ResourceVersion).To(Equal(policyVersions[policy.Name]))
 			}
+			Expect(reconciler.Get(ctx, key, after)).To(Succeed())
+			Expect(after.ResourceVersion).To(Equal(statusVersion))
+			Expect(tenantCondition(after, platformv1alpha1.ConditionReady).LastTransitionTime).To(Equal(readyTransition))
 		})
 
 		It("repairs descriptive metadata while preserving unrelated metadata", func() {
@@ -204,6 +226,15 @@ var _ = Describe("Tenant controller", func() {
 			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, after)).To(Succeed())
 			Expect(after.Labels).To(BeEmpty())
 			Expect(after.Annotations).To(BeEmpty())
+			current := &platformv1alpha1.Tenant{}
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, current)).To(Succeed())
+			Expect(current.Status.Phase).To(Equal(platformv1alpha1.TenantPhaseDegraded))
+			Expect(current.Status.Namespace).To(BeEmpty())
+			Expect(tenantCondition(current, platformv1alpha1.ConditionNamespaceReady).Status).To(Equal(metav1.ConditionFalse))
+			for _, conditionType := range []string{platformv1alpha1.ConditionCapacityReady, platformv1alpha1.ConditionAccessReady, platformv1alpha1.ConditionNetworkReady} {
+				Expect(tenantCondition(current, conditionType).Status).To(Equal(metav1.ConditionUnknown))
+			}
+			Expect(tenantCondition(current, platformv1alpha1.ConditionReady).Status).To(Equal(metav1.ConditionFalse))
 		})
 
 		It("rejects a Namespace owned by a different Tenant UID", func() {
@@ -540,6 +571,87 @@ var _ = Describe("Tenant controller", func() {
 		})
 	})
 
+	Context("Tenant status contract", func() {
+		It("reports dependency-aware capability failures", func() {
+			capacityTenant := tenantForTest("status-capacity")
+			capacityTenant.UID = types.UID("uid-" + capacityTenant.Name)
+			capacityClient := fakeReconciler(capacityTenant, desiredNamespace(capacityTenant),
+				&corev1.ResourceQuota{ObjectMeta: metav1.ObjectMeta{Name: resourceQuotaName, Namespace: capacityTenant.Name}})
+			_, err := capacityClient.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: capacityTenant.Name}})
+			Expect(err).To(HaveOccurred())
+			current := &platformv1alpha1.Tenant{}
+			Expect(capacityClient.Get(ctx, client.ObjectKey{Name: capacityTenant.Name}, current)).To(Succeed())
+			Expect(current.Status.Namespace).To(Equal(capacityTenant.Name))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionNamespaceReady).Status).To(Equal(metav1.ConditionTrue))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionCapacityReady).Status).To(Equal(metav1.ConditionFalse))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionCapacityReady).Reason).To(Equal(reasonOwnershipConflict))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionAccessReady).Status).To(Equal(metav1.ConditionUnknown))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionNetworkReady).Status).To(Equal(metav1.ConditionUnknown))
+
+			accessTenant := tenantForTest("status-access")
+			accessTenant.UID = types.UID("uid-" + accessTenant.Name)
+			capacity, _ := profile.ResolveResourcePolicy(accessTenant.Spec.ResourceProfile)
+			accessClient := fakeReconciler(accessTenant, desiredNamespace(accessTenant), desiredResourceQuota(accessTenant, capacity),
+				desiredLimitRange(accessTenant, capacity), &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: tenantRoleName, Namespace: accessTenant.Name}})
+			_, err = accessClient.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: accessTenant.Name}})
+			Expect(err).To(HaveOccurred())
+			Expect(accessClient.Get(ctx, client.ObjectKey{Name: accessTenant.Name}, current)).To(Succeed())
+			Expect(tenantCondition(current, platformv1alpha1.ConditionCapacityReady).Status).To(Equal(metav1.ConditionTrue))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionAccessReady).Status).To(Equal(metav1.ConditionFalse))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionNetworkReady).Status).To(Equal(metav1.ConditionUnknown))
+
+			networkTenant := tenantForTest("status-network")
+			networkTenant.UID = types.UID("uid-" + networkTenant.Name)
+			capacity, _ = profile.ResolveResourcePolicy(networkTenant.Spec.ResourceProfile)
+			access, _ := profile.ResolveAccessPolicy(networkTenant.Spec.AccessProfile)
+			conflict := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: defaultDenyName, Namespace: networkTenant.Name}}
+			networkClient := fakeReconciler(networkTenant, desiredNamespace(networkTenant), desiredResourceQuota(networkTenant, capacity),
+				desiredLimitRange(networkTenant, capacity), desiredRole(networkTenant, access), desiredRoleBinding(networkTenant), conflict)
+			request := ctrl.Request{NamespacedName: client.ObjectKey{Name: networkTenant.Name}}
+			_, err = networkClient.Reconcile(ctx, request)
+			Expect(err).To(HaveOccurred())
+			Expect(networkClient.Get(ctx, client.ObjectKey{Name: networkTenant.Name}, current)).To(Succeed())
+			Expect(current.Status.Phase).To(Equal(platformv1alpha1.TenantPhaseDegraded))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionAccessReady).Status).To(Equal(metav1.ConditionTrue))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionNetworkReady).Status).To(Equal(metav1.ConditionFalse))
+			failedTransition := tenantCondition(current, platformv1alpha1.ConditionNetworkReady).LastTransitionTime
+
+			Expect(networkClient.Delete(ctx, conflict)).To(Succeed())
+			_, err = networkClient.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(networkClient.Get(ctx, client.ObjectKey{Name: networkTenant.Name}, current)).To(Succeed())
+			Expect(current.Status.Phase).To(Equal(platformv1alpha1.TenantPhaseReady))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionNetworkReady).Status).To(Equal(metav1.ConditionTrue))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionNetworkReady).LastTransitionTime).NotTo(Equal(failedTransition))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionReady).Status).To(Equal(metav1.ConditionTrue))
+		})
+
+		It("advances observed generations without mutating spec", func() {
+			tenant := tenantForTest("status-generation")
+			tenant.Generation = 2
+			originalSpec := tenant.Spec
+			reconciler := fakeReconciler(tenant)
+			key := client.ObjectKey{Name: tenant.Name}
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			current := &platformv1alpha1.Tenant{}
+			Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Status.ObservedGeneration).To(Equal(int64(2)))
+			current.Spec.ResourceProfile = platformv1alpha1.ResourceProfileLarge
+			current.Generation = 3
+			Expect(reconciler.Update(ctx, current)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Status.ObservedGeneration).To(Equal(int64(3)))
+			for _, condition := range current.Status.Conditions {
+				Expect(condition.ObservedGeneration).To(Equal(int64(3)))
+			}
+			originalSpec.ResourceProfile = platformv1alpha1.ResourceProfileLarge
+			Expect(current.Spec).To(Equal(originalSpec))
+		})
+	})
+
 	Context("manager integration", Ordered, func() {
 		It("creates, repairs, and recreates a Namespace without deleting it with the Tenant", func() {
 			mgr, err := ctrl.NewManager(cfg, ctrl.Options{
@@ -573,12 +685,20 @@ var _ = Describe("Tenant controller", func() {
 			Eventually(observed).Should(BeClosed())
 
 			after := &platformv1alpha1.Tenant{}
-			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name}, after)).To(Succeed())
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, types.NamespacedName{Name: name}, after)).To(Succeed())
+				g.Expect(after.Status.ObservedGeneration).To(Equal(after.Generation))
+				ready := tenantCondition(after, platformv1alpha1.ConditionReady)
+				g.Expect(ready).NotTo(BeNil())
+				if ready != nil {
+					g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
+				}
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
 			Expect(after.Spec).To(Equal(created.Spec))
-			Expect(after.Status).To(Equal(created.Status))
+			Expect(after.Status.Namespace).To(Equal(name))
+			Expect(after.Status.Conditions).To(HaveLen(5))
 			Expect(after.Annotations).To(Equal(created.Annotations))
 			Expect(after.Finalizers).To(Equal(created.Finalizers))
-			Expect(after.ResourceVersion).To(Equal(created.ResourceVersion))
 
 			namespace := &corev1.Namespace{}
 			Eventually(func() error {
@@ -701,6 +821,45 @@ var _ = Describe("Tenant controller", func() {
 				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: connectivityName, Namespace: name}, current)).To(Succeed())
 				g.Expect(current.Spec.Ingress).To(BeEmpty())
 				g.Expect(current.Spec.Egress).To(BeEmpty())
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			Eventually(func(g Gomega) {
+				current := &platformv1alpha1.Tenant{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name}, current)).To(Succeed())
+				g.Expect(current.Status.ObservedGeneration).To(Equal(current.Generation))
+				ready := tenantCondition(current, platformv1alpha1.ConditionReady)
+				g.Expect(ready).NotTo(BeNil())
+				if ready != nil {
+					g.Expect(ready.ObservedGeneration).To(Equal(current.Generation))
+				}
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+
+			conflictName := "manager-conflict-production"
+			unmanagedNamespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: conflictName}}
+			Expect(k8sClient.Create(ctx, unmanagedNamespace)).To(Succeed())
+			conflictedTenant := tenantForTest(conflictName)
+			Expect(k8sClient.Create(ctx, conflictedTenant)).To(Succeed())
+			Eventually(func(g Gomega) {
+				current := &platformv1alpha1.Tenant{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: conflictName}, current)).To(Succeed())
+				g.Expect(current.Status.ObservedGeneration).To(Equal(current.Generation))
+				g.Expect(current.Status.Phase).To(Equal(platformv1alpha1.TenantPhaseDegraded))
+				g.Expect(current.Status.Namespace).To(BeEmpty())
+				namespaceReady := tenantCondition(current, platformv1alpha1.ConditionNamespaceReady)
+				g.Expect(namespaceReady).NotTo(BeNil())
+				if namespaceReady != nil {
+					g.Expect(namespaceReady.Status).To(Equal(metav1.ConditionFalse))
+				}
+			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			Expect(k8sClient.Delete(ctx, unmanagedNamespace)).To(Succeed())
+			Eventually(func(g Gomega) {
+				current := &platformv1alpha1.Tenant{}
+				g.Expect(k8sClient.Get(ctx, client.ObjectKey{Name: conflictName}, current)).To(Succeed())
+				g.Expect(current.Status.Phase).To(Equal(platformv1alpha1.TenantPhaseReady))
+				ready := tenantCondition(current, platformv1alpha1.ConditionReady)
+				g.Expect(ready).NotTo(BeNil())
+				if ready != nil {
+					g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
+				}
 			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
 
 			Expect(k8sClient.Delete(ctx, currentTenant)).To(Succeed())
