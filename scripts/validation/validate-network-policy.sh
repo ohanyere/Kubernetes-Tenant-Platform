@@ -20,11 +20,11 @@ grep -q 'kubernetes.io/metadata.name.*kube-system' "$controller" || fail 'portab
 grep -q 'ProtocolUDP' "$controller" && grep -q 'ProtocolTCP' "$controller" || fail 'DNS TCP/UDP rules are missing'
 grep -q 'network-role' "$resolver" || fail 'trusted ingress namespace label is missing'
 grep -q 'Watches(&networkingv1.NetworkPolicy{}' "$controller" || fail 'NetworkPolicy watch is missing'
-if git grep -nE 'IPBlock|0\.0\.0\.0/0|::/0|CiliumNetworkPolicy|AuthorizationPolicy|AddFinalizer|Delete\(ctx' -- \
+if git grep -nE 'IPBlock|0\.0\.0\.0/0|::/0|CiliumNetworkPolicy|AuthorizationPolicy' -- \
   operator/internal/controller/tenant_controller.go operator/internal/profile/network_policy.go; then
   fail 'unrestricted/CNI-specific networking, status, finalizer, or deletion behavior exists'
 fi
-if grep -Eq '^  - (delete|deletecollection|update|\*)$|tenants/finalizers' "$role"; then
+if grep -Eq '^  - (deletecollection|update|\*)$|tenants/finalizers' "$role"; then
   fail 'generated RBAC exceeds non-destructive Stage 6 permissions'
 fi
 printf 'Fixed NetworkPolicy set, profile selectors, isolation boundaries, watches, and RBAC passed.\n'

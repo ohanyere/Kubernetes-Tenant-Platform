@@ -39,6 +39,7 @@ rules:
   - resourcequotas
   verbs:
   - create
+  - delete
   - get
   - list
   - patch
@@ -49,6 +50,7 @@ rules:
   - networkpolicies
   verbs:
   - create
+  - delete
   - get
   - list
   - patch
@@ -60,6 +62,7 @@ rules:
   verbs:
   - get
   - list
+  - patch
   - watch
 - apiGroups:
   - platform.example.io
@@ -74,13 +77,14 @@ rules:
   - roles
   verbs:
   - create
+  - delete
   - get
   - list
   - patch
   - watch'
-[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 7 Tenant status contract'
+[[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 8 guarded deletion contract'
 
-if git grep -nE 'Owns\(&.*Namespace|tenants/finalizers|RequeueAfter|AddFinalizer|SetControllerReference|NewWebhookManagedBy' -- \
+if git grep -nE 'Owns\(&.*Namespace|RequeueAfter|SetControllerReference|NewWebhookManagedBy' -- \
   operator/internal/controller operator/cmd operator/config/rbac/role.yaml; then
 	fail 'controller contains forbidden ownership, finalizer, polling, or webhook behavior'
 fi

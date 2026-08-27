@@ -38,12 +38,12 @@ status_rule_count="$(awk '
   END { print count+0 }
 ' "$role")"
 [[ "$status_rule_count" == 1 ]] || fail 'generated RBAC must grant exactly one tenants/status patch rule'
-if grep -Eq 'tenants/finalizers|^  - (delete|deletecollection|update|\*)$' "$role"; then
-  fail 'status RBAC includes finalizer, deletion, update, or wildcard privileges'
+if grep -Eq 'tenants/finalizers|^  - (deletecollection|update|\*)$' "$role"; then
+	fail 'RBAC includes finalizer-subresource, deletecollection, update, or wildcard privileges'
 fi
-if git grep -nE 'AddFinalizer|RemoveFinalizer|Delete\(ctx|Eventf?\(|NewWebhookManagedBy|GenerationChangedPredicate' -- \
+if git grep -nE 'Eventf?\(|NewWebhookManagedBy|GenerationChangedPredicate' -- \
   operator/internal/controller/tenant_controller.go operator/cmd/main.go; then
-  fail 'Stage 8 deletion, Events, webhook, or generation-only predicate work exists'
+	fail 'Events, webhook, or generation-only predicate work exists'
 fi
 [[ "$(grep -c 'platformv1alpha1.Condition.*Ready' "$controller")" -ge 5 ]] || fail 'bounded condition set is incomplete'
 printf 'Tenant capability conditions, generation semantics, status patching, tests, and RBAC passed.\n'

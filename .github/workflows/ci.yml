@@ -39,6 +39,8 @@ jobs:
         run: make network-policy-check
       - name: Validate Tenant status contract and RBAC
         run: make tenant-status-check
+      - name: Validate guarded Tenant deletion lifecycle
+        run: make deletion-lifecycle-check
       - name: Verify generated API artifacts
         run: |
           make generate

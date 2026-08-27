@@ -17,7 +17,7 @@ grep -q 'Watches(&corev1.Namespace{}' "$controller" || fail 'explicit Namespace 
 grep -q 'platform.example.io/tenant-uid' "$controller" || fail 'Tenant UID ownership marker is missing'
 grep -q 'client.MergeFrom' "$controller" || fail 'metadata-preserving merge patch is missing'
 
-if git grep -nE 'OwnerReferences:|SetControllerReference|Owns\(&.*Namespace|Delete\(ctx,.*[Nn]amespace|AddFinalizer|RequeueAfter' -- \
+if git grep -nE 'OwnerReferences:|SetControllerReference|Owns\(&.*Namespace|RequeueAfter' -- \
   operator/internal/controller/tenant_controller.go; then
   fail 'forbidden owner reference, deletion, status, finalizer, or periodic requeue behavior exists'
 fi
@@ -28,11 +28,4 @@ fi
 
 grep -q 'resources:' "$role" || fail 'generated manager role has no resources'
 grep -q '  - namespaces' "$role" || fail 'Namespace RBAC is missing'
-if grep -Eq '^  - (delete|deletecollection|update)$' "$role"; then
-  fail 'manager role grants forbidden Namespace mutation verbs'
-fi
-if grep -Eq 'tenants/finalizers' "$role"; then
-  fail 'manager role grants Tenant finalizer access'
-fi
-
 printf 'Namespace convergence, ownership, watch, and lifecycle boundaries passed.\n'

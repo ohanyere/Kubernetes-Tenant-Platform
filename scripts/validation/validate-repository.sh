@@ -35,6 +35,7 @@ required_files=(
   docs/architecture/access-control.md
   docs/architecture/network-isolation.md
   docs/architecture/tenant-status.md
+  docs/architecture/tenant-deletion.md
   docs/product/developer-experience.md docs/product/tenant-platform.md
   docs/adr/README.md docs/roadmap.md
 )
@@ -77,4 +78,5 @@ fi
 ./scripts/validation/validate-access-control.sh
 ./scripts/validation/validate-network-policy.sh
 ./scripts/validation/validate-tenant-status.sh
-printf 'Stage 0-7 repository boundaries and module validation passed.\n'
+./scripts/validation/validate-deletion-lifecycle.sh
+printf 'Stage 0-8 repository boundaries and module validation passed.\n'
