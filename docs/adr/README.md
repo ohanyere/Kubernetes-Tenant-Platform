@@ -11,4 +11,4 @@ by a later ADR; history is not rewritten.
 | [0003](0003-default-tenancy-model.md) | Team/environment default tenancy model |
 | [0004](0004-gitops-write-path.md) | GitOps as eventual production write path |
 | [0005](0005-control-plane-separation.md) | Portal, API, and operator separation |
-
+| [0006](0006-use-built-in-pod-security-admission.md) | Built-in Pod Security Admission before a third-party engine |
