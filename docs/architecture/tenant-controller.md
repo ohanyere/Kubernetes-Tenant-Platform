@@ -31,7 +31,7 @@ rate-limited work queue
 TenantReconciler.Reconcile()
 ```
 
-The controller is event driven; it does not poll every few seconds. A reconcile
+The controller is event driven; it does not poll healthy Tenants. A reconcile
 request contains object identity, not an authoritative copy of the watch event.
 For the cluster-scoped Tenant `payments-production`, that identity is:
 
@@ -60,14 +60,21 @@ requeue.
 `NotFound` is also success. A queued object may be deleted before its current
 state is fetched, and retrying an object that no longer exists is unnecessary.
 Other API errors are returned so controller-runtime can apply its rate-limited
-queue retry and backoff. The reconciler contains no manual retry loop and no
-periodic `RequeueAfter`.
+queue retry and backoff. The reconciler contains no manual retry loop. The only
+bounded `RequeueAfter` is the asynchronous wait for an approved Namespace to
+finish terminating.
 
 ## Level-based reconciliation
 
 A Kubernetes controller is a level-based convergence loop, not an action
 handler. The wrong model is “a Created event means run CreateNamespace once.”
 The useful model is “this Tenant currently declares this desired state; observe
-reality and make it converge.” Later stages can therefore recover from drift,
-retries, manager restarts, duplicate events, and event reordering. Stage 3 first
-applies this model to Namespace existence and platform-owned metadata.
+reality and make it converge.” Reconcile may execute repeatedly because events
+are duplicated, coalesced, or reordered; it is never a one-time provisioning
+workflow. The controller can therefore recover from drift, retries, manager
+restarts, duplicate events, and event reordering. Stage 3 first applies this
+model to Namespace existence and platform-owned metadata.
+
+Stage 9 requires a fully converged request to perform zero writes. See
+[Reconciliation hardening](reconciliation-hardening.md) for cached and strong
+read boundaries, race handling, partial progress, and termination precedence.

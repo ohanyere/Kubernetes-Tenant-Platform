@@ -38,16 +38,33 @@ Normal reconciliation installs the single
 lifecycle protection. Kubernetes metadata patch permission is limited to the
 Tenant resource; controller tests protect spec from mutation.
 
-Approved finalization first reads every deterministic resource: Namespace,
+Approved finalization first reads every deterministic resource through the
+manager's uncached API reader: Namespace,
 ResourceQuota, LimitRange, Role, RoleBinding, and four NetworkPolicies. Every
 resource that exists must carry the platform marker, Tenant name, and current
 Tenant UID. One conflict or API read failure blocks all deletion, preventing
 partial cleanup before discovery of an unrelated object.
 
+The fresh objects from preflight are also used for deletion. Delete requests
+carry their observed UID as a precondition, so an object removed and recreated
+under the same name is not intentionally deleted as the preflight object.
+Preconditions are not a cross-resource transaction: a race returns an API error
+and the next attempt performs the complete fresh preflight again.
+
 After preflight, namespaced children are deleted first. A later reconciliation
 verifies their absence before requesting Namespace deletion. The finalizer
 remains until the Namespace is absent, then it is removed. Missing resources are
 successful progress, making every step restart-safe and idempotent.
+
+The deletion path runs immediately after the Tenant read and before normal
+convergence. Consequently neither retain nor destructive finalization recreates
+a missing child. Namespace termination is the only lifecycle polling case and
+uses a bounded requeue.
+
+Finalizer changes use update authorization on the narrow
+`tenants/finalizers` resource. Root Tenant access remains read-only and status
+continues to use its separate patch permission. The controller changes only the
+finalizer list during a finalizer update and never changes Tenant spec.
 
 ## Status
 
