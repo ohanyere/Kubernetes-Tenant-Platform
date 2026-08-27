@@ -129,8 +129,8 @@ spec:
             properties:
               conditions:
                 description: |-
-                  Conditions report detailed reconciliation facts. Expected future types
-                  include Ready, NamespaceReady, QuotaReady, RBACReady, and NetworkReady.
+                  Conditions report bounded platform-capability facts: NamespaceReady,
+                  CapacityReady, AccessReady, NetworkReady, and Ready.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

@@ -30,6 +30,15 @@ const (
 	TenantEnvironmentProduction  TenantEnvironment = "production"
 )
 
+// Tenant condition types are stable, capability-oriented API contract names.
+const (
+	ConditionNamespaceReady = "NamespaceReady"
+	ConditionCapacityReady  = "CapacityReady"
+	ConditionAccessReady    = "AccessReady"
+	ConditionNetworkReady   = "NetworkReady"
+	ConditionReady          = "Ready"
+)
+
 // ResourceProfile selects a centrally managed capacity policy without exposing
 // concrete CPU, memory, quota, or limit values.
 // +kubebuilder:validation:Enum=small;medium;large
@@ -112,8 +121,7 @@ type TenantSpec struct {
 	AccessProfile AccessProfile `json:"accessProfile,omitempty"`
 }
 
-// TenantStatus contains controller-owned observations. Stage 1 defines this
-// contract but does not include production code that writes it.
+// TenantStatus contains controller-owned observations.
 type TenantStatus struct {
 	// ObservedGeneration is the most recent metadata.generation processed by the
 	// controller. A lower value means the current spec has not yet been observed.
@@ -127,8 +135,8 @@ type TenantStatus struct {
 	// It is output rather than user-configurable intent.
 	Namespace string `json:"namespace,omitempty"`
 
-	// Conditions report detailed reconciliation facts. Expected future types
-	// include Ready, NamespaceReady, QuotaReady, RBACReady, and NetworkReady.
+	// Conditions report bounded platform-capability facts: NamespaceReady,
+	// CapacityReady, AccessReady, NetworkReady, and Ready.
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`

@@ -35,6 +35,12 @@ rules:
   - list
   - watch
 - apiGroups:
+  - platform.example.io
+  resources:
+  - tenants/status
+  verbs:
+  - patch
+- apiGroups:
   - rbac.authorization.k8s.io
   resources:
   - rolebindings

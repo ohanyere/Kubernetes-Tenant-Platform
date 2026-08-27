@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
@@ -25,6 +26,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -57,6 +59,20 @@ const (
 	connectivityName  = "tenant-profile-connectivity"
 )
 
+const (
+	reasonReconciled         = "Reconciled"
+	reasonOwnershipConflict  = "OwnershipConflict"
+	reasonReconcileError     = "ReconcileError"
+	reasonDependencyNotReady = "DependencyNotReady"
+	reasonComponentsReady    = "ComponentsReady"
+	reasonComponentsNotReady = "ComponentsNotReady"
+)
+
+type ownershipConflictError struct{ err error }
+
+func (e *ownershipConflictError) Error() string { return e.err.Error() }
+func (e *ownershipConflictError) Unwrap() error { return e.err }
+
 // TenantReconciler converges the Namespace derived from each Tenant.
 type TenantReconciler struct {
 	client.Client
@@ -64,6 +80,7 @@ type TenantReconciler struct {
 }
 
 // +kubebuilder:rbac:groups=platform.example.io,resources=tenants,verbs=get;list;watch
+// +kubebuilder:rbac:groups=platform.example.io,resources=tenants/status,verbs=patch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;patch
 // +kubebuilder:rbac:groups="",resources=resourcequotas;limitranges,verbs=get;list;watch;create;patch
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=get;list;watch;create;patch
@@ -91,40 +108,165 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		"accessProfile", tenant.Spec.AccessProfile,
 	)
 
-	if err := r.reconcileNamespace(ctx, &tenant); err != nil {
-		return ctrl.Result{}, err
+	before := tenant.DeepCopy()
+	status := newReconcileStatus(&tenant)
+	reconcileErr := r.reconcileCapabilities(ctx, &tenant, status)
+	status.apply(&tenant)
+	if apiequality.Semantic.DeepEqual(before.Status, tenant.Status) {
+		return ctrl.Result{}, reconcileErr
 	}
+	if err := r.Status().Patch(ctx, &tenant, client.MergeFrom(before)); err != nil {
+		return ctrl.Result{}, errors.Join(reconcileErr, fmt.Errorf("patch Tenant %q status: %w", tenant.Name, err))
+	}
+	return ctrl.Result{}, reconcileErr
+}
+
+func (r *TenantReconciler) reconcileCapabilities(ctx context.Context, tenant *platformv1alpha1.Tenant, status *reconcileStatus) error {
+	if err := r.reconcileNamespace(ctx, tenant); err != nil {
+		status.fail(platformv1alpha1.ConditionNamespaceReady, err)
+		return err
+	}
+	status.succeed(platformv1alpha1.ConditionNamespaceReady)
+	status.namespace = tenant.Name
 	policy, err := profile.ResolveResourcePolicy(tenant.Spec.ResourceProfile)
 	if err != nil {
-		return ctrl.Result{}, err
+		status.fail(platformv1alpha1.ConditionCapacityReady, err)
+		return err
 	}
-	if err := r.reconcileResourceQuota(ctx, &tenant, policy); err != nil {
-		return ctrl.Result{}, err
+	if err := r.reconcileResourceQuota(ctx, tenant, policy); err != nil {
+		status.fail(platformv1alpha1.ConditionCapacityReady, err)
+		return err
 	}
-	if err := r.reconcileLimitRange(ctx, &tenant, policy); err != nil {
-		return ctrl.Result{}, err
+	if err := r.reconcileLimitRange(ctx, tenant, policy); err != nil {
+		status.fail(platformv1alpha1.ConditionCapacityReady, err)
+		return err
 	}
+	status.succeed(platformv1alpha1.ConditionCapacityReady)
 	accessPolicy, err := profile.ResolveAccessPolicy(tenant.Spec.AccessProfile)
 	if err != nil {
-		return ctrl.Result{}, err
+		status.fail(platformv1alpha1.ConditionAccessReady, err)
+		return err
 	}
-	if err := r.reconcileRole(ctx, &tenant, accessPolicy); err != nil {
-		return ctrl.Result{}, err
+	if err := r.reconcileRole(ctx, tenant, accessPolicy); err != nil {
+		status.fail(platformv1alpha1.ConditionAccessReady, err)
+		return err
 	}
-	if err := r.reconcileRoleBinding(ctx, &tenant); err != nil {
-		return ctrl.Result{}, err
+	if err := r.reconcileRoleBinding(ctx, tenant); err != nil {
+		status.fail(platformv1alpha1.ConditionAccessReady, err)
+		return err
 	}
+	status.succeed(platformv1alpha1.ConditionAccessReady)
 	networkPolicy, err := profile.ResolveNetworkPolicy(tenant.Spec.NetworkProfile, tenant.Spec.Owner.Team, tenant.Spec.Environment)
 	if err != nil {
-		return ctrl.Result{}, err
+		status.fail(platformv1alpha1.ConditionNetworkReady, err)
+		return err
 	}
-	for _, desired := range desiredNetworkPolicies(&tenant, networkPolicy) {
-		if err := r.reconcileNetworkPolicy(ctx, &tenant, desired); err != nil {
-			return ctrl.Result{}, err
+	for _, desired := range desiredNetworkPolicies(tenant, networkPolicy) {
+		if err := r.reconcileNetworkPolicy(ctx, tenant, desired); err != nil {
+			status.fail(platformv1alpha1.ConditionNetworkReady, err)
+			return err
 		}
 	}
+	status.succeed(platformv1alpha1.ConditionNetworkReady)
+	status.ready()
+	return nil
+}
 
-	return ctrl.Result{}, nil
+type reconcileStatus struct {
+	tenant     *platformv1alpha1.Tenant
+	conditions map[string]metav1.Condition
+	namespace  string
+	failed     bool
+}
+
+var conditionOrder = []string{
+	platformv1alpha1.ConditionNamespaceReady,
+	platformv1alpha1.ConditionCapacityReady,
+	platformv1alpha1.ConditionAccessReady,
+	platformv1alpha1.ConditionNetworkReady,
+	platformv1alpha1.ConditionReady,
+}
+
+func newReconcileStatus(tenant *platformv1alpha1.Tenant) *reconcileStatus {
+	s := &reconcileStatus{tenant: tenant, conditions: map[string]metav1.Condition{}}
+	for _, condition := range tenant.Status.Conditions {
+		for _, expected := range conditionOrder {
+			if condition.Type == expected {
+				s.conditions[condition.Type] = condition
+			}
+		}
+	}
+	return s
+}
+
+func (s *reconcileStatus) set(conditionType string, conditionStatus metav1.ConditionStatus, reason, message string) {
+	conditions := []metav1.Condition{}
+	if current, ok := s.conditions[conditionType]; ok {
+		conditions = append(conditions, current)
+	}
+	meta.SetStatusCondition(&conditions, metav1.Condition{Type: conditionType, Status: conditionStatus,
+		ObservedGeneration: s.tenant.Generation, Reason: reason, Message: message})
+	s.conditions[conditionType] = conditions[0]
+}
+
+func (s *reconcileStatus) succeed(conditionType string) {
+	messages := map[string]string{
+		platformv1alpha1.ConditionNamespaceReady: "Tenant Namespace is reconciled.",
+		platformv1alpha1.ConditionCapacityReady:  "Tenant capacity resources are reconciled.",
+		platformv1alpha1.ConditionAccessReady:    "Tenant access resources are reconciled.",
+		platformv1alpha1.ConditionNetworkReady:   "Tenant network policies are reconciled.",
+	}
+	s.set(conditionType, metav1.ConditionTrue, reasonReconciled, messages[conditionType])
+}
+
+func (s *reconcileStatus) fail(conditionType string, err error) {
+	s.failed = true
+	reason := reasonReconcileError
+	var conflict *ownershipConflictError
+	if errors.As(err, &conflict) {
+		reason = reasonOwnershipConflict
+	}
+	messages := map[string]string{
+		platformv1alpha1.ConditionNamespaceReady: "Tenant Namespace reconciliation failed.",
+		platformv1alpha1.ConditionCapacityReady:  "Tenant capacity reconciliation failed.",
+		platformv1alpha1.ConditionAccessReady:    "Tenant access reconciliation failed.",
+		platformv1alpha1.ConditionNetworkReady:   "Tenant network reconciliation failed.",
+	}
+	if reason == reasonOwnershipConflict {
+		messages[conditionType] = "Capability conflicts with an existing unmanaged resource."
+	}
+	s.set(conditionType, metav1.ConditionFalse, reason, messages[conditionType])
+	failedIndex := 0
+	for index, currentType := range conditionOrder[:4] {
+		if currentType == conditionType {
+			failedIndex = index
+			break
+		}
+	}
+	for _, dependentType := range conditionOrder[failedIndex+1 : 4] {
+		s.set(dependentType, metav1.ConditionUnknown, reasonDependencyNotReady, "Capability was not evaluated because a dependency is not ready.")
+	}
+	s.set(platformv1alpha1.ConditionReady, metav1.ConditionFalse, reasonComponentsNotReady, "One or more Tenant capabilities are not ready.")
+}
+
+func (s *reconcileStatus) ready() {
+	s.set(platformv1alpha1.ConditionReady, metav1.ConditionTrue, reasonComponentsReady, "All Tenant capabilities are reconciled.")
+}
+
+func (s *reconcileStatus) apply(tenant *platformv1alpha1.Tenant) {
+	tenant.Status.ObservedGeneration = tenant.Generation
+	tenant.Status.Namespace = s.namespace
+	if s.failed {
+		tenant.Status.Phase = platformv1alpha1.TenantPhaseDegraded
+	} else {
+		tenant.Status.Phase = platformv1alpha1.TenantPhaseReady
+	}
+	tenant.Status.Conditions = make([]metav1.Condition, 0, len(conditionOrder))
+	for _, conditionType := range conditionOrder {
+		if condition, ok := s.conditions[conditionType]; ok {
+			tenant.Status.Conditions = append(tenant.Status.Conditions, condition)
+		}
+	}
 }
 
 func (r *TenantReconciler) reconcileNamespace(ctx context.Context, tenant *platformv1alpha1.Tenant) error {
@@ -189,7 +331,7 @@ func validateNamespaceOwnership(namespace *corev1.Namespace, tenant *platformv1a
 	if namespace.Labels[managedByLabel] != managedByValue ||
 		namespace.Labels[tenantNameLabel] != tenant.Name ||
 		namespace.Annotations[tenantUIDAnnot] != string(tenant.UID) {
-		return fmt.Errorf("Namespace %q ownership conflicts with Tenant %q UID %q", namespace.Name, tenant.Name, tenant.UID)
+		return &ownershipConflictError{err: fmt.Errorf("Namespace %q ownership conflicts with Tenant %q UID %q", namespace.Name, tenant.Name, tenant.UID)}
 	}
 	return nil
 }
@@ -295,7 +437,7 @@ func validateManagedObjectOwnership(kind string, object client.Object, tenant *p
 	if object.GetLabels()[managedByLabel] != managedByValue ||
 		object.GetLabels()[tenantNameLabel] != tenant.Name ||
 		object.GetAnnotations()[tenantUIDAnnot] != string(tenant.UID) {
-		return fmt.Errorf("%s %q ownership conflicts with Tenant %q UID %q", kind, object.GetName(), tenant.Name, tenant.UID)
+		return &ownershipConflictError{err: fmt.Errorf("%s %q ownership conflicts with Tenant %q UID %q", kind, object.GetName(), tenant.Name, tenant.UID)}
 	}
 	return nil
 }
@@ -368,7 +510,7 @@ func (r *TenantReconciler) reconcileRoleBinding(ctx context.Context, tenant *pla
 	}
 	desired := desiredRoleBinding(tenant)
 	if binding.RoleRef != desired.RoleRef {
-		return fmt.Errorf("RoleBinding %q roleRef conflicts with platform role %q", key, tenantRoleName)
+		return &ownershipConflictError{err: fmt.Errorf("RoleBinding %q roleRef conflicts with platform role %q", key, tenantRoleName)}
 	}
 	before := binding.DeepCopy()
 	reconcileDescriptiveMetadata(binding, tenant)
