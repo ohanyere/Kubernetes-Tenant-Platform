@@ -42,6 +42,7 @@ import (
 	"example.invalid/kubernetes-tenant-platform/operator/internal/identity"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/lifecycle"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/profile"
+	platformsecurity "example.invalid/kubernetes-tenant-platform/operator/internal/security"
 )
 
 const (
@@ -494,10 +495,21 @@ func (r *TenantReconciler) reconcileNamespace(ctx context.Context, tenant *platf
 	}
 
 	before := namespace.DeepCopy()
-	setMapValue(&namespace.Labels, tenantTeamLabel, tenant.Spec.Owner.Team)
-	setMapValue(&namespace.Labels, tenantEnvLabel, string(tenant.Spec.Environment))
-	if namespace.Labels[tenantTeamLabel] == before.Labels[tenantTeamLabel] &&
-		namespace.Labels[tenantEnvLabel] == before.Labels[tenantEnvLabel] {
+	desiredLabels := map[string]string{
+		tenantTeamLabel: tenant.Spec.Owner.Team,
+		tenantEnvLabel:  string(tenant.Spec.Environment),
+	}
+	for key, value := range platformsecurity.TenantPodSecurityPolicy.Labels() {
+		desiredLabels[key] = value
+	}
+	changed := false
+	for key, value := range desiredLabels {
+		if namespace.Labels[key] != value {
+			setMapValue(&namespace.Labels, key, value)
+			changed = true
+		}
+	}
+	if !changed {
 		return nil
 	}
 
@@ -508,7 +520,11 @@ func (r *TenantReconciler) reconcileNamespace(ctx context.Context, tenant *platf
 }
 
 func desiredNamespace(tenant *platformv1alpha1.Tenant) *corev1.Namespace {
-	return &corev1.Namespace{ObjectMeta: managedObjectMeta(tenant, tenant.Name, "")}
+	namespace := &corev1.Namespace{ObjectMeta: managedObjectMeta(tenant, tenant.Name, "")}
+	for key, value := range platformsecurity.TenantPodSecurityPolicy.Labels() {
+		namespace.Labels[key] = value
+	}
+	return namespace
 }
 
 func managedObjectMeta(tenant *platformv1alpha1.Tenant, name, namespace string) metav1.ObjectMeta {
