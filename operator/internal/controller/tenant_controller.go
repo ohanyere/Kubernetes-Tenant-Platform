@@ -41,6 +41,7 @@ import (
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/identity"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/lifecycle"
+	platformmetrics "example.invalid/kubernetes-tenant-platform/operator/internal/metrics"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/profile"
 	platformsecurity "example.invalid/kubernetes-tenant-platform/operator/internal/security"
 )
@@ -105,6 +106,75 @@ type TenantReconciler struct {
 	Scheme    *runtime.Scheme
 }
 
+func (r *TenantReconciler) createManaged(ctx context.Context, object client.Object) error {
+	if err := r.Create(ctx, object); err != nil {
+		return err
+	}
+	platformmetrics.ObserveManagedResourceMutation(resourceKind(object), "create")
+	return nil
+}
+
+func (r *TenantReconciler) patchManaged(ctx context.Context, object client.Object, patch client.Patch) error {
+	if err := r.Patch(ctx, object, patch); err != nil {
+		return err
+	}
+	platformmetrics.ObserveManagedResourceMutation(resourceKind(object), "patch")
+	return nil
+}
+
+func (r *TenantReconciler) updateTenant(ctx context.Context, tenant *platformv1alpha1.Tenant) error {
+	if err := r.Update(ctx, tenant); err != nil {
+		return err
+	}
+	platformmetrics.ObserveManagedResourceMutation("Tenant", "patch")
+	return nil
+}
+
+func (r *TenantReconciler) patchTenantStatus(ctx context.Context, tenant *platformv1alpha1.Tenant, patch client.Patch) error {
+	if err := r.Status().Patch(ctx, tenant, patch); err != nil {
+		return err
+	}
+	platformmetrics.ObserveManagedResourceMutation("Tenant", "patch")
+	return nil
+}
+
+func resourceKind(object client.Object) string {
+	switch object.(type) {
+	case *corev1.Namespace:
+		return "Namespace"
+	case *corev1.ResourceQuota:
+		return "ResourceQuota"
+	case *corev1.LimitRange:
+		return "LimitRange"
+	case *rbacv1.Role:
+		return "Role"
+	case *rbacv1.RoleBinding:
+		return "RoleBinding"
+	case *networkingv1.NetworkPolicy:
+		return "NetworkPolicy"
+	case *platformv1alpha1.Tenant:
+		return "Tenant"
+	default:
+		panic(fmt.Sprintf("unsupported managed resource type %T", object))
+	}
+}
+
+func (r *TenantReconciler) observeCapabilityFailure(ctx context.Context, tenant *platformv1alpha1.Tenant, component string, err error) {
+	reason := platformmetrics.ReasonAPIError
+	var conflict *ownershipConflictError
+	if errors.As(err, &conflict) {
+		reason = platformmetrics.ReasonOwnershipConflict
+	}
+	platformmetrics.ObserveReconcileFailure(component, reason)
+	logger := logf.FromContext(ctx)
+	values := []any{"tenant", tenant.Name, "team", tenant.Spec.Owner.Team, "environment", tenant.Spec.Environment,
+		"component", component, "reason", reason}
+	if conflict != nil {
+		values = append(values, "resourceKind", conflict.kind, "resource", conflict.name)
+	}
+	logger.Error(err, "Tenant capability reconciliation failed", values...)
+}
+
 // +kubebuilder:rbac:groups=platform.example.io,resources=tenants,verbs=get;list;watch
 // +kubebuilder:rbac:groups=platform.example.io,resources=tenants/finalizers,verbs=update
 // +kubebuilder:rbac:groups=platform.example.io,resources=tenants/status,verbs=patch
@@ -127,7 +197,7 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, err
 	}
 
-	logger.Info("reconciling Tenant",
+	logger.V(1).Info("Reconciling Tenant",
 		"team", tenant.Spec.Owner.Team,
 		"environment", tenant.Spec.Environment,
 		"resourceProfile", tenant.Spec.ResourceProfile,
@@ -150,7 +220,8 @@ func (r *TenantReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if apiequality.Semantic.DeepEqual(before.Status, tenant.Status) {
 		return ctrl.Result{}, reconcileErr
 	}
-	if err := r.Status().Patch(ctx, &tenant, client.MergeFrom(before)); err != nil {
+	if err := r.patchTenantStatus(ctx, &tenant, client.MergeFrom(before)); err != nil {
+		platformmetrics.ObserveReconcileFailure("status", platformmetrics.ReasonStatusError)
 		return ctrl.Result{}, errors.Join(reconcileErr, fmt.Errorf("patch Tenant %q status: %w", tenant.Name, err))
 	}
 	return ctrl.Result{}, reconcileErr
@@ -167,7 +238,7 @@ func hasFinalizer(tenant *platformv1alpha1.Tenant, finalizer string) bool {
 
 func (r *TenantReconciler) addTenantFinalizer(ctx context.Context, tenant *platformv1alpha1.Tenant) error {
 	tenant.Finalizers = append(tenant.Finalizers, tenantFinalizer)
-	if err := r.Update(ctx, tenant); err != nil {
+	if err := r.updateTenant(ctx, tenant); err != nil {
 		return fmt.Errorf("add finalizer to Tenant %q: %w", tenant.Name, err)
 	}
 	return nil
@@ -181,7 +252,7 @@ func (r *TenantReconciler) removeTenantFinalizer(ctx context.Context, tenant *pl
 		}
 	}
 	tenant.Finalizers = finalizers
-	if err := r.Update(ctx, tenant); err != nil {
+	if err := r.updateTenant(ctx, tenant); err != nil {
 		return fmt.Errorf("remove finalizer from Tenant %q: %w", tenant.Name, err)
 	}
 	return nil
@@ -237,7 +308,8 @@ func (r *TenantReconciler) patchTerminatingStatus(ctx context.Context, tenant *p
 	if apiequality.Semantic.DeepEqual(before.Status, tenant.Status) {
 		return nil
 	}
-	if err := r.Status().Patch(ctx, tenant, client.MergeFrom(before)); err != nil {
+	if err := r.patchTenantStatus(ctx, tenant, client.MergeFrom(before)); err != nil {
+		platformmetrics.ObserveReconcileFailure("status", platformmetrics.ReasonStatusError)
 		return fmt.Errorf("patch terminating Tenant %q status: %w", tenant.Name, err)
 	}
 	return nil
@@ -313,14 +385,21 @@ func (r *TenantReconciler) deleteManagedChildren(ctx context.Context, resources 
 
 func (r *TenantReconciler) deleteExactObject(ctx context.Context, object client.Object) error {
 	uid := object.GetUID()
+	var err error
 	if uid == "" {
-		return r.Delete(ctx, object)
+		err = r.Delete(ctx, object)
+	} else {
+		err = r.Delete(ctx, object, client.Preconditions{UID: &uid})
 	}
-	return r.Delete(ctx, object, client.Preconditions{UID: &uid})
+	if err == nil {
+		platformmetrics.ObserveManagedResourceMutation(resourceKind(object), "delete")
+	}
+	return err
 }
 
 func (r *TenantReconciler) reconcileCapabilities(ctx context.Context, tenant *platformv1alpha1.Tenant, status *reconcileStatus) error {
 	if err := r.reconcileNamespace(ctx, tenant); err != nil {
+		r.observeCapabilityFailure(ctx, tenant, "namespace", err)
 		status.fail(platformv1alpha1.ConditionNamespaceReady, err)
 		return err
 	}
@@ -328,39 +407,47 @@ func (r *TenantReconciler) reconcileCapabilities(ctx context.Context, tenant *pl
 	status.namespace = tenant.Name
 	policy, err := profile.ResolveResourcePolicy(tenant.Spec.ResourceProfile)
 	if err != nil {
+		r.observeCapabilityFailure(ctx, tenant, "capacity", err)
 		status.fail(platformv1alpha1.ConditionCapacityReady, err)
 		return err
 	}
 	if err := r.reconcileResourceQuota(ctx, tenant, policy); err != nil {
+		r.observeCapabilityFailure(ctx, tenant, "capacity", err)
 		status.fail(platformv1alpha1.ConditionCapacityReady, err)
 		return err
 	}
 	if err := r.reconcileLimitRange(ctx, tenant, policy); err != nil {
+		r.observeCapabilityFailure(ctx, tenant, "capacity", err)
 		status.fail(platformv1alpha1.ConditionCapacityReady, err)
 		return err
 	}
 	status.succeed(platformv1alpha1.ConditionCapacityReady)
 	accessPolicy, err := profile.ResolveAccessPolicy(tenant.Spec.AccessProfile)
 	if err != nil {
+		r.observeCapabilityFailure(ctx, tenant, "access", err)
 		status.fail(platformv1alpha1.ConditionAccessReady, err)
 		return err
 	}
 	if err := r.reconcileRole(ctx, tenant, accessPolicy); err != nil {
+		r.observeCapabilityFailure(ctx, tenant, "access", err)
 		status.fail(platformv1alpha1.ConditionAccessReady, err)
 		return err
 	}
 	if err := r.reconcileRoleBinding(ctx, tenant); err != nil {
+		r.observeCapabilityFailure(ctx, tenant, "access", err)
 		status.fail(platformv1alpha1.ConditionAccessReady, err)
 		return err
 	}
 	status.succeed(platformv1alpha1.ConditionAccessReady)
 	networkPolicy, err := profile.ResolveNetworkPolicy(tenant.Spec.NetworkProfile, tenant.Spec.Owner.Team, tenant.Spec.Environment)
 	if err != nil {
+		r.observeCapabilityFailure(ctx, tenant, "network", err)
 		status.fail(platformv1alpha1.ConditionNetworkReady, err)
 		return err
 	}
 	for _, desired := range desiredNetworkPolicies(tenant, networkPolicy) {
 		if err := r.reconcileNetworkPolicy(ctx, tenant, desired); err != nil {
+			r.observeCapabilityFailure(ctx, tenant, "network", err)
 			status.fail(platformv1alpha1.ConditionNetworkReady, err)
 			return err
 		}
@@ -476,7 +563,7 @@ func (r *TenantReconciler) reconcileNamespace(ctx context.Context, tenant *platf
 		}
 
 		namespace = desiredNamespace(tenant)
-		if err := r.Create(ctx, namespace); err == nil {
+		if err := r.createManaged(ctx, namespace); err == nil {
 			return nil
 		} else if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create Namespace %q: %w", tenant.Name, err)
@@ -513,7 +600,7 @@ func (r *TenantReconciler) reconcileNamespace(ctx context.Context, tenant *platf
 		return nil
 	}
 
-	if err := r.Patch(ctx, namespace, client.MergeFrom(before)); err != nil {
+	if err := r.patchManaged(ctx, namespace, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("patch Namespace %q metadata: %w", namespace.Name, err)
 	}
 	return nil
@@ -559,7 +646,7 @@ func (r *TenantReconciler) reconcileResourceQuota(ctx context.Context, tenant *p
 			return fmt.Errorf("get ResourceQuota %q: %w", key, err)
 		}
 		quota = desiredResourceQuota(tenant, policy)
-		if err := r.Create(ctx, quota); err == nil {
+		if err := r.createManaged(ctx, quota); err == nil {
 			return nil
 		} else if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create ResourceQuota %q: %w", key, err)
@@ -579,7 +666,7 @@ func (r *TenantReconciler) reconcileResourceQuota(ctx context.Context, tenant *p
 		apiequality.Semantic.DeepEqual(before.Spec.Hard, quota.Spec.Hard) {
 		return nil
 	}
-	if err := r.Patch(ctx, quota, client.MergeFrom(before)); err != nil {
+	if err := r.patchManaged(ctx, quota, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("patch ResourceQuota %q: %w", key, err)
 	}
 	return nil
@@ -600,7 +687,7 @@ func (r *TenantReconciler) reconcileLimitRange(ctx context.Context, tenant *plat
 			return fmt.Errorf("get LimitRange %q: %w", key, err)
 		}
 		limits = desiredLimitRange(tenant, policy)
-		if err := r.Create(ctx, limits); err == nil {
+		if err := r.createManaged(ctx, limits); err == nil {
 			return nil
 		} else if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create LimitRange %q: %w", key, err)
@@ -620,7 +707,7 @@ func (r *TenantReconciler) reconcileLimitRange(ctx context.Context, tenant *plat
 		apiequality.Semantic.DeepEqual(before.Spec.Limits, limits.Spec.Limits) {
 		return nil
 	}
-	if err := r.Patch(ctx, limits, client.MergeFrom(before)); err != nil {
+	if err := r.patchManaged(ctx, limits, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("patch LimitRange %q: %w", key, err)
 	}
 	return nil
@@ -676,7 +763,7 @@ func (r *TenantReconciler) reconcileRole(ctx context.Context, tenant *platformv1
 			return fmt.Errorf("get Role %q: %w", key, err)
 		}
 		role = desiredRole(tenant, policy)
-		if err := r.Create(ctx, role); err == nil {
+		if err := r.createManaged(ctx, role); err == nil {
 			return nil
 		} else if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create Role %q: %w", key, err)
@@ -694,7 +781,7 @@ func (r *TenantReconciler) reconcileRole(ctx context.Context, tenant *platformv1
 	if apiequality.Semantic.DeepEqual(before.Labels, role.Labels) && apiequality.Semantic.DeepEqual(before.Rules, role.Rules) {
 		return nil
 	}
-	if err := r.Patch(ctx, role, client.MergeFrom(before)); err != nil {
+	if err := r.patchManaged(ctx, role, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("patch Role %q: %w", key, err)
 	}
 	return nil
@@ -715,7 +802,7 @@ func (r *TenantReconciler) reconcileRoleBinding(ctx context.Context, tenant *pla
 			return fmt.Errorf("get RoleBinding %q: %w", key, err)
 		}
 		binding = desiredRoleBinding(tenant)
-		if err := r.Create(ctx, binding); err == nil {
+		if err := r.createManaged(ctx, binding); err == nil {
 			return nil
 		} else if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create RoleBinding %q: %w", key, err)
@@ -737,7 +824,7 @@ func (r *TenantReconciler) reconcileRoleBinding(ctx context.Context, tenant *pla
 	if apiequality.Semantic.DeepEqual(before.Labels, binding.Labels) && apiequality.Semantic.DeepEqual(before.Subjects, binding.Subjects) {
 		return nil
 	}
-	if err := r.Patch(ctx, binding, client.MergeFrom(before)); err != nil {
+	if err := r.patchManaged(ctx, binding, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("patch RoleBinding %q: %w", key, err)
 	}
 	return nil
@@ -760,7 +847,7 @@ func (r *TenantReconciler) reconcileNetworkPolicy(ctx context.Context, tenant *p
 		if !apierrors.IsNotFound(err) {
 			return fmt.Errorf("get NetworkPolicy %q: %w", key, err)
 		}
-		if err := r.Create(ctx, desired); err == nil {
+		if err := r.createManaged(ctx, desired); err == nil {
 			return nil
 		} else if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create NetworkPolicy %q: %w", key, err)
@@ -778,7 +865,7 @@ func (r *TenantReconciler) reconcileNetworkPolicy(ctx context.Context, tenant *p
 	if apiequality.Semantic.DeepEqual(before.Labels, policy.Labels) && apiequality.Semantic.DeepEqual(before.Spec, policy.Spec) {
 		return nil
 	}
-	if err := r.Patch(ctx, policy, client.MergeFrom(before)); err != nil {
+	if err := r.patchManaged(ctx, policy, client.MergeFrom(before)); err != nil {
 		return fmt.Errorf("patch NetworkPolicy %q: %w", key, err)
 	}
 	return nil

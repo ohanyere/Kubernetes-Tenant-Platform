@@ -25,6 +25,7 @@ import (
 
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/lifecycle"
+	platformmetrics "example.invalid/kubernetes-tenant-platform/operator/internal/metrics"
 )
 
 // SetupTenantWebhookWithManager registers the webhook for Tenant in the manager.
@@ -62,8 +63,10 @@ func (v *TenantCustomValidator) ValidateDelete(_ context.Context, obj *platformv
 		if lifecycle.DestructiveDeletionApproved(obj) {
 			return nil, nil
 		}
+		platformmetrics.ObserveAdmissionRejection(platformmetrics.ReasonApprovalMissing)
 		return nil, errors.New("destructive Tenant deletion requires approval bound to the current Tenant UID")
 	default:
+		platformmetrics.ObserveAdmissionRejection(platformmetrics.ReasonInvalidPolicy)
 		return nil, errors.New("Tenant deletion policy is invalid")
 	}
 }
