@@ -1,17 +1,17 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help status validate test generate manifests tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check
+.PHONY: help status validate test generate manifests tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check
 
 help: ## Show available root orchestration targets
 	@awk 'BEGIN {FS = ":.*## "; printf "Kubernetes Tenant Platform targets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 status: ## Show stage, branch, remote, and worktree status
-	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: COMPLETE\nStage 3: COMPLETE\nStage 4: COMPLETE\nStage 5: COMPLETE\nStage 6: COMPLETE\nStage 7: COMPLETE\nStage 8: COMPLETE\nStage 9: COMPLETE\nStage 10: COMPLETE\nStage 11: IMPLEMENTED\nStage 12: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
+	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: COMPLETE\nStage 3: COMPLETE\nStage 4: COMPLETE\nStage 5: COMPLETE\nStage 6: COMPLETE\nStage 7: COMPLETE\nStage 8: COMPLETE\nStage 9: COMPLETE\nStage 10: COMPLETE\nStage 11: COMPLETE\nStage 12: IMPLEMENTED\nStage 13: NOT STARTED\nPortal: PLANNED\nPlatform API: PLANNED\n'
 	@printf 'Branch: '; git branch --show-current
 	@printf 'Remotes:\n'; git remote -v
 	@git status --short --branch
 
-validate: tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check ## Validate repository, API, and controller contracts
+validate: tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check ## Validate repository, API, controller, security, and observability contracts
 	@./scripts/validation/validate-repository.sh
 
 test: ## Run operator tests through the Kubebuilder Makefile
@@ -55,3 +55,6 @@ admission-control-check: ## Validate Stage 10 DELETE-only admission and TLS mani
 
 multi-tenancy-security-check: ## Validate Stage 11 PSA, Tenant RBAC, and operator security boundaries
 	@./scripts/validation/validate-multi-tenancy-security.sh
+
+operator-observability-check: ## Validate Stage 12 metrics cardinality and optional monitoring artifacts
+	@./scripts/validation/validate-operator-observability.sh

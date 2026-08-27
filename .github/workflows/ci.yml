@@ -47,6 +47,8 @@ jobs:
         run: make admission-control-check
       - name: Validate multi-tenancy security boundaries
         run: make multi-tenancy-security-check
+      - name: Validate bounded operator observability
+        run: make operator-observability-check
       - name: Verify generated API artifacts
         run: |
           make generate
