@@ -29,6 +29,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -56,6 +57,16 @@ type observingClient struct {
 	tenantName string
 	observed   chan struct{}
 	once       sync.Once
+}
+
+type recordingDeleteClient struct {
+	client.Client
+	deleted []client.ObjectKey
+}
+
+func (c *recordingDeleteClient) Delete(ctx context.Context, object client.Object, opts ...client.DeleteOption) error {
+	c.deleted = append(c.deleted, client.ObjectKeyFromObject(object))
+	return c.Client.Delete(ctx, object, opts...)
 }
 
 func (c *observingClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -652,6 +663,132 @@ var _ = Describe("Tenant controller", func() {
 		})
 	})
 
+	Context("guarded deletion lifecycle", func() {
+		It("installs one finalizer and retains resources by default", func() {
+			tenant := tenantForTest("retain-production")
+			reconciler := fakeReconciler(tenant)
+			key := client.ObjectKey{Name: tenant.Name}
+			request := ctrl.Request{NamespacedName: key}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			current := &platformv1alpha1.Tenant{}
+			Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Finalizers).To(Equal([]string{tenantFinalizer}))
+			version := current.ResourceVersion
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+			Expect(current.ResourceVersion).To(Equal(version))
+
+			Expect(reconciler.Delete(ctx, current)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(apierrors.IsNotFound(reconciler.Get(ctx, key, &platformv1alpha1.Tenant{}))).To(BeTrue())
+			Expect(reconciler.Get(ctx, key, &corev1.Namespace{})).To(Succeed())
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: resourceQuotaName, Namespace: tenant.Name}, &corev1.ResourceQuota{})).To(Succeed())
+			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenantRoleName, Namespace: tenant.Name}, &rbacv1.Role{})).To(Succeed())
+			policies := &networkingv1.NetworkPolicyList{}
+			Expect(reconciler.List(ctx, policies, client.InNamespace(tenant.Name))).To(Succeed())
+			Expect(policies.Items).To(HaveLen(4))
+		})
+
+		It("blocks delete policy without current UID approval", func() {
+			for _, approval := range []string{"", "stale-uid"} {
+				tenant := tenantForTest("blocked-" + approval + "-production")
+				tenant.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicyDelete
+				reconciler := fakeReconciler(tenant)
+				key := client.ObjectKey{Name: tenant.Name}
+				request := ctrl.Request{NamespacedName: key}
+				_, err := reconciler.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				current := &platformv1alpha1.Tenant{}
+				Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+				if approval != "" {
+					if current.Annotations == nil {
+						current.Annotations = map[string]string{}
+					}
+					current.Annotations[deletionApprovalUIDAnnotation] = approval
+					Expect(reconciler.Update(ctx, current)).To(Succeed())
+				}
+				Expect(reconciler.Delete(ctx, current)).To(Succeed())
+				_, err = reconciler.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+				Expect(current.Status.Phase).To(Equal(platformv1alpha1.TenantPhaseTerminating))
+				Expect(tenantCondition(current, platformv1alpha1.ConditionReady).Reason).To(Equal(reasonDeletionApprovalRequired))
+				Expect(current.Finalizers).To(ContainElement(tenantFinalizer))
+				Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, &corev1.Namespace{})).To(Succeed())
+			}
+		})
+
+		It("preflights every resource and deletes children before the Namespace", func() {
+			tenant := tenantForTest("delete-production")
+			tenant.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicyDelete
+			reconciler := fakeReconciler(tenant)
+			key := client.ObjectKey{Name: tenant.Name}
+			request := ctrl.Request{NamespacedName: key}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			current := &platformv1alpha1.Tenant{}
+			Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+			if current.Annotations == nil {
+				current.Annotations = map[string]string{}
+			}
+			current.Annotations[deletionApprovalUIDAnnotation] = string(current.UID)
+			Expect(reconciler.Update(ctx, current)).To(Succeed())
+			baseClient := reconciler.Client
+			Expect(baseClient.Delete(ctx, current)).To(Succeed())
+			recorder := &recordingDeleteClient{Client: baseClient}
+			reconciler.Client = recorder
+
+			result, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Requeue).To(BeTrue())
+			Expect(recorder.deleted).To(HaveLen(8))
+			Expect(recorder.deleted).NotTo(ContainElement(key))
+			result, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Requeue).To(BeTrue())
+			Expect(recorder.deleted).To(HaveLen(9))
+			Expect(recorder.deleted[8]).To(Equal(key))
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(apierrors.IsNotFound(reconciler.Get(ctx, key, &platformv1alpha1.Tenant{}))).To(BeTrue())
+		})
+
+		It("blocks all deletion when preflight finds one ownership conflict", func() {
+			tenant := tenantForTest("preflight-conflict")
+			tenant.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicyDelete
+			reconciler := fakeReconciler(tenant)
+			key := client.ObjectKey{Name: tenant.Name}
+			request := ctrl.Request{NamespacedName: key}
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			policy := &networkingv1.NetworkPolicy{}
+			policyKey := client.ObjectKey{Name: connectivityName, Namespace: tenant.Name}
+			Expect(reconciler.Get(ctx, policyKey, policy)).To(Succeed())
+			policy.Annotations[tenantUIDAnnot] = "wrong-uid"
+			Expect(reconciler.Update(ctx, policy)).To(Succeed())
+			current := &platformv1alpha1.Tenant{}
+			Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+			if current.Annotations == nil {
+				current.Annotations = map[string]string{}
+			}
+			current.Annotations[deletionApprovalUIDAnnotation] = string(current.UID)
+			Expect(reconciler.Update(ctx, current)).To(Succeed())
+			baseClient := reconciler.Client
+			Expect(baseClient.Delete(ctx, current)).To(Succeed())
+			recorder := &recordingDeleteClient{Client: baseClient}
+			reconciler.Client = recorder
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).To(MatchError(ContainSubstring("deletion preflight")))
+			Expect(recorder.deleted).To(BeEmpty())
+			Expect(reconciler.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Status.Phase).To(Equal(platformv1alpha1.TenantPhaseTerminating))
+			Expect(tenantCondition(current, platformv1alpha1.ConditionReady).Reason).To(Equal(reasonDeletionBlocked))
+		})
+	})
+
 	Context("manager integration", Ordered, func() {
 		It("creates, repairs, and recreates a Namespace without deleting it with the Tenant", func() {
 			mgr, err := ctrl.NewManager(cfg, ctrl.Options{
@@ -861,8 +998,25 @@ var _ = Describe("Tenant controller", func() {
 					g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 				}
 			}, 30*time.Second, 100*time.Millisecond).Should(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: conflictName}, conflictedTenant)).To(Succeed())
+			conflictedTenant.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicyDelete
+			if conflictedTenant.Annotations == nil {
+				conflictedTenant.Annotations = map[string]string{}
+			}
+			conflictedTenant.Annotations[deletionApprovalUIDAnnotation] = string(conflictedTenant.UID)
+			Expect(k8sClient.Update(ctx, conflictedTenant)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, conflictedTenant)).To(Succeed())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: conflictName}, &platformv1alpha1.Tenant{}))
+			}, 30*time.Second, 100*time.Millisecond).Should(BeTrue())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: conflictName}, &corev1.Namespace{}))
+			}, 30*time.Second, 100*time.Millisecond).Should(BeTrue())
 
 			Expect(k8sClient.Delete(ctx, currentTenant)).To(Succeed())
+			Eventually(func() bool {
+				return apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKey{Name: name}, &platformv1alpha1.Tenant{}))
+			}, 30*time.Second, 100*time.Millisecond).Should(BeTrue())
 			Consistently(func() error {
 				return k8sClient.Get(ctx, client.ObjectKey{Name: name}, &corev1.Namespace{})
 			}, 2*time.Second, 100*time.Millisecond).Should(Succeed())
