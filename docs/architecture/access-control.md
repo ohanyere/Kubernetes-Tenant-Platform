@@ -41,8 +41,9 @@ Tenant UIDs are not adopted. An unexpected RoleBinding role reference is an
 error because Kubernetes treats it as immutable; Stage 5 does not delete and
 recreate bindings.
 
-No owner references or cleanup exist yet, so RBAC remains after Tenant deletion
-until Stage 8. Workload ServiceAccounts are also deliberately absent: the
+No owner references exist. Stage 8 retains RBAC by default and deletes it only
+through UID-approved, ownership-preflighted finalization. Workload
+ServiceAccounts are still deliberately absent: the
 Tenant API does not yet identify an application, repository, service, or
 workload that would consume one. Future workload binding should create process
 identities intentionally; the default ServiceAccount is not a platform workload

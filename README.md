@@ -62,13 +62,14 @@ tests/               Future cross-component and acceptance tests
 
 Stages 1–7 add the cluster-scoped Tenant API and reconcile its Namespace,
 capacity, group access, network isolation, and capability-oriented status.
-There is still no deletion lifecycle, portal, or Platform API implementation.
+Stage 8 adds guarded retain-by-default deletion. There is still no portal or
+Platform API implementation.
 See the [Tenant API reference](docs/architecture/tenant-api.md).
 
 ## Roadmap
 
-Work proceeds in deliberately separated stages. Stage 8 will introduce the
-guarded finalizer and deletion lifecycle. See [the roadmap](docs/roadmap.md).
+Work proceeds in deliberately separated stages. Stage 9 will harden drift and
+idempotency behavior. See [the roadmap](docs/roadmap.md).
 
 ## Local prerequisites
 

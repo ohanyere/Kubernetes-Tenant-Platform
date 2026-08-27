@@ -8,7 +8,7 @@
 - [x] Stage 5 — Group-Based Access and RBAC
 - [x] Stage 6 — NetworkPolicy Profiles
 - [x] Stage 7 — Status and Conditions
-- [ ] Stage 8 — Finalizers and Deletion Lifecycle
+- [x] Stage 8 — Finalizers and Deletion Lifecycle
 - [ ] Stage 9 — Drift Recovery and Idempotency Hardening
 - [ ] Stage 10 — Validation and Defaulting Webhooks
 - [ ] Stage 11 — Multi-Tenancy Security Hardening

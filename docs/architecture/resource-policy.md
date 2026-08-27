@@ -56,9 +56,9 @@ The operator never mutates or deletes Pods.
 
 ## Lifecycle and validation limits
 
-No owner references or deletion code exist yet. If a Tenant is removed, its
-Namespace, ResourceQuota, and LimitRange remain until Stage 8 defines guarded
-cleanup. ResourceQuota status and usage are owned by Kubernetes quota
+No owner references exist. Stage 8 retains capacity resources by default and
+deletes them only through UID-approved, ownership-preflighted finalization.
+ResourceQuota status and usage are owned by Kubernetes quota
 controllers, not this operator. Envtest verifies desired objects but does not
 prove full quota accounting or LimitRange admission behavior; those require
 live-cluster acceptance later.

@@ -54,11 +54,14 @@ The lifecycle is intentionally asymmetric:
 
 ```text
 Tenant exists + Namespace missing -> create Namespace
-Tenant removed + Namespace exists -> leave Namespace untouched
+Tenant deletion + retain -> leave Namespace untouched
+Tenant deletion + delete + current UID approval -> guarded cleanup, Namespace last
 ```
 
-Stage 8 will design deletion guards, finalizers, cleanup, data-loss protection,
-and namespace termination policy before any controller-driven deletion exists.
+Stage 8 permits Namespace deletion only for `deletionPolicy: delete` with
+current-UID approval, after a complete ownership preflight and after managed
+children are absent. Retain remains the default. See
+[Guarded Tenant deletion](tenant-deletion.md).
 
 At Stage 3 the Namespace also has no platform ResourceQuota, LimitRange,
 tenant-specific ServiceAccount or RBAC, or NetworkPolicy. Those capabilities

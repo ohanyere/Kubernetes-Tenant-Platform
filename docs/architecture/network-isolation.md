@@ -23,7 +23,8 @@ not describe workload ports.
 Stable names let `public-api` downsize to `restricted` by patching one policy and
 removing stale allowances without delete permission. The platform owns policy
 specs, preserves unrelated metadata, and rejects unmanaged objects or mismatched
-Tenant UIDs. Policies remain after Tenant deletion until Stage 8.
+Tenant UIDs. Stage 8 retains policies by default and deletes them only through
+UID-approved, ownership-preflighted finalization.
 
 The object count is bounded at four per Tenant regardless of engineers, Pods,
 or Services. A conceptual 1,000 namespaces yields about 4,000 baseline policies,

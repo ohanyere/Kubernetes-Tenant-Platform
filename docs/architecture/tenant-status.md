@@ -48,8 +48,9 @@ an append-only history.
 produces `Degraded`; controller-runtime still retries, and success transitions
 the failed capability and aggregate condition to `True`. `Pending` is the
 unobserved initial state. `Provisioning` is reserved for future non-error
-asynchronous convergence and is not faked with an extra write. `Terminating` is
-reserved for Stage 8's guarded finalizer lifecycle.
+asynchronous convergence and is not faked with an extra write. `Terminating`
+reports Stage 8's guarded retain, approval-blocked, preflight-blocked, or
+destructive lifecycle. See [Guarded Tenant deletion](tenant-deletion.md).
 
 `status.namespace` is set only after Namespace ownership succeeds. It remains
 empty when an unrelated Namespace blocks reconciliation.

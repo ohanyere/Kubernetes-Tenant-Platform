@@ -27,6 +27,7 @@ Platform API should normally generate canonical names.
 | `resourceProfile` | Mutable: `small`, `medium`, or `large`; defaults to `small` |
 | `networkProfile` | Mutable: `restricted`, `internal`, or `public-api`; defaults to `restricted` |
 | `accessProfile` | Mutable: `standard`, `read-only`, or `elevated-operations`; defaults to `standard` |
+| `deletionPolicy` | Mutable: `retain` or `delete`; defaults to fail-safe `retain` |
 
 `metadata.name` is immutable under Kubernetes API rules. `owner.team` and
 `environment` use CRD CEL transition validation because changing either would
@@ -40,12 +41,15 @@ The defaults are deliberate API safety choices:
 - `networkProfile=restricted` makes connectivity fail closed.
 - `accessProfile=standard` avoids defaulting ordinary access to elevated
   privileges.
+- `deletionPolicy=retain` prevents accidental Tenant deletion from silently
+  destroying its Namespace.
 
 These names do not define numeric or runtime policy. Stage 4 owns the mapping
 from resource profiles to `ResourceQuota` and `LimitRange`, allowing policy to
 change without changing the Tenant API.
 
-This minimal object is valid, and the API server supplies all three profiles:
+This minimal object is valid, and the API server supplies all profiles plus the
+retain deletion policy:
 
 ```yaml
 apiVersion: platform.example.io/v1alpha1
