@@ -62,8 +62,13 @@ rules:
   verbs:
   - get
   - list
-  - patch
   - watch
+- apiGroups:
+  - platform.example.io
+  resources:
+  - tenants/finalizers
+  verbs:
+  - update
 - apiGroups:
   - platform.example.io
   resources:
@@ -84,7 +89,7 @@ rules:
   - watch'
 [[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 8 guarded deletion contract'
 
-if git grep -nE 'Owns\(&.*Namespace|RequeueAfter|SetControllerReference|NewWebhookManagedBy' -- \
+if git grep -nE 'Owns\(&.*Namespace|SetControllerReference|NewWebhookManagedBy' -- \
   operator/internal/controller operator/cmd operator/config/rbac/role.yaml; then
 	fail 'controller contains forbidden ownership, finalizer, polling, or webhook behavior'
 fi

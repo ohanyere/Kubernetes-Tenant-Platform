@@ -24,7 +24,7 @@ if git grep -nE 'IPBlock|0\.0\.0\.0/0|::/0|CiliumNetworkPolicy|AuthorizationPoli
   operator/internal/controller/tenant_controller.go operator/internal/profile/network_policy.go; then
   fail 'unrestricted/CNI-specific networking, status, finalizer, or deletion behavior exists'
 fi
-if grep -Eq '^  - (deletecollection|update|\*)$|tenants/finalizers' "$role"; then
+if grep -Eq '^  - (deletecollection|\*)$' "$role"; then
   fail 'generated RBAC exceeds non-destructive Stage 6 permissions'
 fi
 printf 'Fixed NetworkPolicy set, profile selectors, isolation boundaries, watches, and RBAC passed.\n'

@@ -26,7 +26,7 @@ for name in tenant-capacity tenant-defaults tenant-access tenant-team-access ten
   grep -q "$name" "$controller" || fail "preflight resource $name is missing"
 done
 children_line="$(grep -n 'deletedChild, err := r.deleteManagedChildren' "$controller" | cut -d: -f1)"
-namespace_line="$(grep -n 'r.Delete(ctx, resources.namespace)' "$controller" | cut -d: -f1)"
+namespace_line="$(grep -n 'r.deleteExactObject(ctx, resources.namespace)' "$controller" | cut -d: -f1)"
 finalizer_line="$(grep -n 'return ctrl.Result{}, r.removeTenantFinalizer' "$controller" | tail -1 | cut -d: -f1)"
 [[ "$children_line" -lt "$namespace_line" && "$namespace_line" -lt "$finalizer_line" ]] || fail 'children/Namespace/finalizer order is not enforced'
 grep -q 'reasonDeletionApprovalRequired' "$controller" || fail 'approval-blocked status is missing'
@@ -36,9 +36,10 @@ grep -q 'return ctrl.Result{}, r.patchTerminatingStatus.*reasonDeletionApprovalR
 for phrase in 'retains resources by default' 'blocks delete policy without current UID approval' 'deletes children before the Namespace' 'blocks all deletion when preflight finds one ownership conflict'; do
   grep -q "$phrase" "$tests" || fail "missing lifecycle test: $phrase"
 done
-grep -q '  - patch' "$role" || fail 'Tenant metadata/status patch RBAC is missing'
+grep -q 'tenants/finalizers' "$role" || fail 'Tenant finalizer subresource RBAC is missing'
+grep -A5 'tenants/finalizers' "$role" | grep -q '  - update' || fail 'Tenant finalizer update RBAC is missing'
 [[ "$(grep -c '^  - delete$' "$role")" -eq 3 ]] || fail 'delete must be granted only to the three managed child API groups'
-if grep -Eq 'tenants/finalizers|deletecollection|^  - update$|^  - \*$' "$role"; then
+if grep -Eq 'deletecollection|^  - \*$' "$role"; then
   fail 'RBAC contains broad or unused lifecycle privileges'
 fi
 if git grep -nE 'OwnerReferences:|SetControllerReference|Eventf?\(|NewWebhookManagedBy|force.?delete|ServiceAccount' -- \

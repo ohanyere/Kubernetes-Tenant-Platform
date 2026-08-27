@@ -41,6 +41,8 @@ jobs:
         run: make tenant-status-check
       - name: Validate guarded Tenant deletion lifecycle
         run: make deletion-lifecycle-check
+      - name: Validate reconciliation hardening and write invariants
+        run: make reconciliation-hardening-check
       - name: Verify generated API artifacts
         run: |
           make generate

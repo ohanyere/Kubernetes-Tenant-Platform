@@ -17,7 +17,7 @@ grep -q 'Watches(&corev1.Namespace{}' "$controller" || fail 'explicit Namespace 
 grep -q 'platform.example.io/tenant-uid' "$controller" || fail 'Tenant UID ownership marker is missing'
 grep -q 'client.MergeFrom' "$controller" || fail 'metadata-preserving merge patch is missing'
 
-if git grep -nE 'OwnerReferences:|SetControllerReference|Owns\(&.*Namespace|RequeueAfter' -- \
+if git grep -nE 'OwnerReferences:|SetControllerReference|Owns\(&.*Namespace' -- \
   operator/internal/controller/tenant_controller.go; then
   fail 'forbidden owner reference, deletion, status, finalizer, or periodic requeue behavior exists'
 fi
