@@ -1,0 +1,43 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: tenant-operator
+  namespace: operator-system
+  labels:
+    app.kubernetes.io/name: operator
+    app.kubernetes.io/component: observability
+spec:
+  groups:
+  - name: tenant-operator.recording
+    rules:
+    - record: tenant_platform:reconcile_error_ratio:rate10m
+      expr: sum(rate(controller_runtime_reconcile_errors_total{controller="tenant"}[10m])) / clamp_min(sum(rate(controller_runtime_reconcile_total{controller="tenant"}[10m])), 0.001)
+  - name: tenant-operator.alerts
+    rules:
+    - alert: TenantControllerReconcileErrorsHigh
+      expr: tenant_platform:reconcile_error_ratio:rate10m > 0.05
+      for: 10m
+      labels:
+        severity: warning
+      annotations:
+        summary: Tenant controller reconciliation error ratio is above 5%
+    - alert: TenantControllerReconcilePanics
+      expr: increase(controller_runtime_reconcile_panics_total{controller="tenant"}[10m]) > 0
+      labels:
+        severity: critical
+      annotations:
+        summary: Tenant controller panicked during reconciliation
+    - alert: TenantControllerReconcileLatencyHigh
+      expr: histogram_quantile(0.99, sum by (le) (rate(controller_runtime_reconcile_time_seconds_bucket{controller="tenant"}[10m]))) > 5
+      for: 15m
+      labels:
+        severity: warning
+      annotations:
+        summary: Tenant controller p99 reconciliation latency exceeds 5 seconds
+    - alert: TenantControllerOwnershipConflicts
+      expr: sum(rate(tenant_platform_reconcile_failures_total{reason="ownership_conflict"}[10m])) > 0.01
+      for: 15m
+      labels:
+        severity: warning
+      annotations:
+        summary: Tenant managed-resource ownership conflicts are sustained

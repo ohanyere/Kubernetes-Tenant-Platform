@@ -1,0 +1,21 @@
+{
+  "title": "Tenant Operator Control Plane",
+  "uid": "tenant-operator-control-plane",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "panels": [
+    {"id": 1, "title": "Reconciliation rate by result", "type": "timeseries", "targets": [{"expr": "sum by (result) (rate(controller_runtime_reconcile_total{controller=\"tenant\"}[5m]))", "legendFormat": "{{result}}"}]},
+    {"id": 2, "title": "Reconciliation error rate", "type": "timeseries", "targets": [{"expr": "rate(controller_runtime_reconcile_errors_total{controller=\"tenant\"}[5m])"}]},
+    {"id": 3, "title": "Reconcile latency percentiles", "type": "timeseries", "targets": [{"expr": "histogram_quantile(0.50, sum by (le) (rate(controller_runtime_reconcile_time_seconds_bucket{controller=\"tenant\"}[5m])))", "legendFormat": "p50"}, {"expr": "histogram_quantile(0.95, sum by (le) (rate(controller_runtime_reconcile_time_seconds_bucket{controller=\"tenant\"}[5m])))", "legendFormat": "p95"}, {"expr": "histogram_quantile(0.99, sum by (le) (rate(controller_runtime_reconcile_time_seconds_bucket{controller=\"tenant\"}[5m])))", "legendFormat": "p99"}]},
+    {"id": 4, "title": "Reconcile panics", "type": "timeseries", "targets": [{"expr": "increase(controller_runtime_reconcile_panics_total{controller=\"tenant\"}[10m])"}]},
+    {"id": 5, "title": "Workers", "type": "timeseries", "targets": [{"expr": "controller_runtime_active_workers{controller=\"tenant\"}", "legendFormat": "active"}, {"expr": "controller_runtime_max_concurrent_reconciles{controller=\"tenant\"}", "legendFormat": "maximum"}]},
+    {"id": 6, "title": "Workqueue depth", "type": "timeseries", "targets": [{"expr": "workqueue_depth{name=\"tenant\"}"}]},
+    {"id": 7, "title": "Managed-resource mutations", "type": "timeseries", "targets": [{"expr": "sum by (resource_kind, operation) (rate(tenant_platform_managed_resource_mutations_total[5m]))", "legendFormat": "{{resource_kind}} {{operation}}"}]},
+    {"id": 8, "title": "Failures by component and reason", "type": "timeseries", "targets": [{"expr": "sum by (component, reason) (rate(tenant_platform_reconcile_failures_total[5m]))", "legendFormat": "{{component}} {{reason}}"}]},
+    {"id": 9, "title": "Ownership conflicts", "type": "timeseries", "targets": [{"expr": "sum by (component) (rate(tenant_platform_reconcile_failures_total{reason=\"ownership_conflict\"}[5m]))", "legendFormat": "{{component}}"}]},
+    {"id": 10, "title": "Process CPU", "type": "timeseries", "targets": [{"expr": "rate(process_cpu_seconds_total[5m])"}]},
+    {"id": 11, "title": "Process resident memory", "type": "timeseries", "targets": [{"expr": "process_resident_memory_bytes"}]}
+  ]
+}
