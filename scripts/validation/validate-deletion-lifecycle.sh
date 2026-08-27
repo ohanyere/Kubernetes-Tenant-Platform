@@ -6,6 +6,7 @@ fail() { printf 'deletion lifecycle validation error: %s\n' "$*" >&2; exit 1; }
 
 api=operator/api/v1alpha1/tenant_types.go
 controller=operator/internal/controller/tenant_controller.go
+lifecycle=operator/internal/lifecycle/deletion_approval.go
 tests=operator/internal/controller/tenant_controller_test.go
 crd=operator/config/crd/bases/platform.example.io_tenants.yaml
 role=operator/config/rbac/role.yaml
@@ -19,8 +20,10 @@ grep -A9 '^              deletionPolicy:' "$crd" | grep -q 'default: retain' || 
 grep -A9 '^              deletionPolicy:' "$crd" | grep -q -- '- delete' || fail 'generated delete enum is missing'
 
 grep -q 'platform.example.io/tenant-protection' "$controller" || fail 'stable Tenant finalizer is missing'
-grep -q 'platform.example.io/deletion-approved-uid' "$controller" || fail 'UID approval annotation is missing'
-grep -q '!= string(tenant.UID)' "$controller" || fail 'approval is not bound to current Tenant UID'
+grep -q 'platform.example.io/deletion-approved-uid' "$lifecycle" || fail 'UID approval annotation is missing'
+grep -q 'tenant.UID == ""' "$lifecycle" || fail 'empty Tenant UID is not rejected'
+grep -q '== string(tenant.UID)' "$lifecycle" || fail 'approval is not bound to current Tenant UID'
+grep -q 'lifecycle.DestructiveDeletionApproved(tenant)' "$controller" || fail 'controller approval defense is missing'
 grep -q 'preflightDeletion' "$controller" || fail 'destructive ownership preflight is missing'
 for name in tenant-capacity tenant-defaults tenant-access tenant-team-access tenant-default-deny tenant-allow-dns tenant-allow-local tenant-profile-connectivity; do
   grep -q "$name" "$controller" || fail "preflight resource $name is missing"

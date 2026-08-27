@@ -53,8 +53,8 @@ fi
 if [[ "$(find operator/config/crd/bases -type f -name '*.yaml' | wc -l)" -ne 1 ]]; then
   fail 'Stage 1 must contain exactly one generated CRD'
 fi
-if git grep -nE 'tenant\.platform\.example\.io/finalizer|Owns\(&.*Namespace|NewWebhookManagedBy' -- operator ':!operator/AGENTS.md'; then
-	fail 'repository forbids legacy finalizers, garbage-collection ownership, and webhooks'
+if git grep -nE 'tenant\.platform\.example\.io/finalizer|Owns\(&.*Namespace' -- operator ':!operator/AGENTS.md'; then
+	fail 'repository forbids legacy finalizers and garbage-collection ownership'
 fi
 if find apps/platform-api -type f -name '*.go' -print -quit | grep -q .; then
   fail 'unexpected Platform API implementation'

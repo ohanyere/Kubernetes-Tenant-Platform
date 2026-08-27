@@ -43,6 +43,8 @@ jobs:
         run: make deletion-lifecycle-check
       - name: Validate reconciliation hardening and write invariants
         run: make reconciliation-hardening-check
+      - name: Validate narrow Tenant DELETE admission
+        run: make admission-control-check
       - name: Verify generated API artifacts
         run: |
           make generate

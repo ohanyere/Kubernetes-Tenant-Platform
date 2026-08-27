@@ -41,9 +41,9 @@ status_rule_count="$(awk '
 if grep -Eq '^  - (deletecollection|\*)$' "$role"; then
 	fail 'RBAC includes deletecollection or wildcard privileges'
 fi
-if git grep -nE 'Eventf?\(|NewWebhookManagedBy|GenerationChangedPredicate' -- \
+if git grep -nE 'Eventf?\(|GenerationChangedPredicate' -- \
   operator/internal/controller/tenant_controller.go operator/cmd/main.go; then
-	fail 'Events, webhook, or generation-only predicate work exists'
+	fail 'Events or generation-only predicate work exists'
 fi
 [[ "$(grep -c 'platformv1alpha1.Condition.*Ready' "$controller")" -ge 5 ]] || fail 'bounded condition set is incomplete'
 printf 'Tenant capability conditions, generation semantics, status patching, tests, and RBAC passed.\n'

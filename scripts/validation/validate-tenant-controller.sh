@@ -89,9 +89,9 @@ rules:
   - watch'
 [[ "$(<"$role")" == "$expected_role" ]] || fail 'manager role exceeds the Stage 8 guarded deletion contract'
 
-if git grep -nE 'Owns\(&.*Namespace|SetControllerReference|NewWebhookManagedBy' -- \
-  operator/internal/controller operator/cmd operator/config/rbac/role.yaml; then
-	fail 'controller contains forbidden ownership, finalizer, polling, or webhook behavior'
+if git grep -nE 'Owns\(&.*Namespace|SetControllerReference' -- \
+	operator/internal/controller operator/cmd operator/config/rbac/role.yaml; then
+	fail 'controller contains forbidden ownership or garbage-collection behavior'
 fi
 
 if grep -Eq '  - (serviceaccounts|clusterroles|clusterrolebindings)' "$role"; then
