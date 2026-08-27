@@ -44,6 +44,7 @@ import (
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/lifecycle"
 	"example.invalid/kubernetes-tenant-platform/operator/internal/profile"
+	platformsecurity "example.invalid/kubernetes-tenant-platform/operator/internal/security"
 )
 
 type failingGetClient struct {
@@ -237,6 +238,9 @@ var _ = Describe("Tenant controller", func() {
 			Expect(namespace.Labels).To(HaveKeyWithValue(tenantNameLabel, tenant.Name))
 			Expect(namespace.Labels).To(HaveKeyWithValue(tenantTeamLabel, "payments"))
 			Expect(namespace.Labels).To(HaveKeyWithValue(tenantEnvLabel, "production"))
+			for label, value := range platformsecurity.TenantPodSecurityPolicy.Labels() {
+				Expect(namespace.Labels).To(HaveKeyWithValue(label, value))
+			}
 			Expect(namespace.Annotations).To(HaveKeyWithValue(tenantUIDAnnot, string(tenant.UID)))
 			Expect(namespace.OwnerReferences).To(BeEmpty())
 			quota := &corev1.ResourceQuota{}
@@ -291,11 +295,17 @@ var _ = Describe("Tenant controller", func() {
 			Expect(tenantCondition(after, platformv1alpha1.ConditionReady).LastTransitionTime).To(Equal(readyTransition))
 		})
 
-		It("repairs descriptive metadata while preserving unrelated metadata", func() {
+		It("repairs descriptive and security metadata while preserving unrelated metadata", func() {
 			tenant := tenantForTest("metadata-production")
 			tenant.UID = types.UID("uid-" + tenant.Name)
 			namespace := desiredNamespace(tenant)
 			namespace.Labels[tenantTeamLabel] = "wrong-team"
+			namespace.Labels[platformsecurity.PodSecurityEnforceLabel] = "privileged"
+			namespace.Labels[platformsecurity.PodSecurityEnforceVersionLabel] = "latest"
+			delete(namespace.Labels, platformsecurity.PodSecurityAuditLabel)
+			namespace.Labels[platformsecurity.PodSecurityAuditVersionLabel] = "v1.34"
+			delete(namespace.Labels, platformsecurity.PodSecurityWarnLabel)
+			namespace.Labels[platformsecurity.PodSecurityWarnVersionLabel] = "v1.34"
 			namespace.Labels["example.com/custom"] = "keep-me"
 			namespace.Annotations["example.com/note"] = "keep-me-too"
 			reconciler := fakeReconciler(tenant, namespace)
@@ -305,6 +315,9 @@ var _ = Describe("Tenant controller", func() {
 			after := &corev1.Namespace{}
 			Expect(reconciler.Get(ctx, client.ObjectKey{Name: tenant.Name}, after)).To(Succeed())
 			Expect(after.Labels).To(HaveKeyWithValue(tenantTeamLabel, "payments"))
+			for label, value := range platformsecurity.TenantPodSecurityPolicy.Labels() {
+				Expect(after.Labels).To(HaveKeyWithValue(label, value))
+			}
 			Expect(after.Labels).To(HaveKeyWithValue("example.com/custom", "keep-me"))
 			Expect(after.Annotations).To(HaveKeyWithValue("example.com/note", "keep-me-too"))
 		})

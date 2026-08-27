@@ -23,12 +23,20 @@ func TestAccessPoliciesAreLeastPrivilege(t *testing.T) {
 				t.Fatal("policy has no rules")
 			}
 			for _, rule := range policy.Rules {
+				if slices.Contains(rule.APIGroups, "*") {
+					t.Errorf("wildcard API group in %#v", rule)
+				}
 				for _, forbidden := range []string{"*", "bind", "escalate", "impersonate"} {
 					if slices.Contains(rule.Verbs, forbidden) {
 						t.Errorf("forbidden verb %q in %#v", forbidden, rule)
 					}
 				}
-				for _, forbidden := range []string{"*", "secrets", "roles", "rolebindings", "namespaces", "resourcequotas", "limitranges", "networkpolicies"} {
+				for _, forbidden := range []string{
+					"*", "secrets", "roles", "rolebindings", "clusterroles", "clusterrolebindings",
+					"namespaces", "nodes", "persistentvolumes", "storageclasses", "customresourcedefinitions",
+					"resourcequotas", "limitranges", "networkpolicies",
+					"validatingwebhookconfigurations", "mutatingwebhookconfigurations",
+				} {
 					if slices.Contains(rule.Resources, forbidden) {
 						t.Errorf("forbidden resource %q in %#v", forbidden, rule)
 					}
