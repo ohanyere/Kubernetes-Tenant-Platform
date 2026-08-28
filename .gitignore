@@ -3,6 +3,10 @@ bin/
 dist/
 coverage.out
 *.coverprofile
+node_modules/
+.next/
+coverage/
+*.tsbuildinfo
 
 # Editors and operating systems
 .DS_Store
@@ -15,4 +19,3 @@ coverage.out
 .env.*
 !.env.example
 *.kubeconfig
-

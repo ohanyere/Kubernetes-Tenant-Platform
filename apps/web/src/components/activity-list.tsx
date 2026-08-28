@@ -1,0 +1,2 @@
+import type { ActivityRecord } from "@/domain/platform";
+export function ActivityList({ items }: { items: ActivityRecord[] }) { return <div>{items.map((item) => <article className="activity" key={item.id}><div className="split"><strong>{item.summary}</strong><time className="muted small" dateTime={item.occurredAt}>{new Date(item.occurredAt).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}</time></div><p>{item.detail}</p><span className="muted small">{item.tenantName} · {item.actor}</span></article>)}</div>; }
