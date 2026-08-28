@@ -1,0 +1,3 @@
+import { ActivityList } from "@/components/activity-list";
+import { platformClient } from "@/platform/mock-client";
+export default async function ActivityPage(){const activity=await platformClient.listActivity({pageSize:50});return <><div className="page-head"><div><h1>Activity</h1><p className="muted">Tenant lifecycle events shaped for the future audit and events backend.</p></div></div><div className="notice" style={{marginBottom:16}}>Stage 12.5 activity is deterministic mock data. Stage 17 will provide the real event source through the same client boundary.</div><section className="card"><ActivityList items={activity.items}/></section></>}
