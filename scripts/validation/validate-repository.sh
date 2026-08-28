@@ -59,9 +59,7 @@ fi
 if find apps/platform-api -type f -name '*.go' -print -quit | grep -q .; then
   fail 'unexpected Platform API implementation'
 fi
-if find apps/web -type f \( -name 'package.json' -o -name '*.tsx' -o -name '*.jsx' \) -print -quit | grep -q .; then
-  fail 'unexpected React or Next.js implementation'
-fi
+[[ -f apps/web/package.json ]] || fail 'developer portal package is missing'
 if find gitops -type f \( -name '*.yaml' -o -name '*.yml' \) -print -quit | grep -q .; then
   fail 'unexpected Tenant desired-state YAML'
 fi
