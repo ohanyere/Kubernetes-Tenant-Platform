@@ -19,7 +19,7 @@ Developer -> Next.js portal -> Go Platform API -> Git -> Argo CD
           -> Tenant custom resource -> Go operator -> Kubernetes resources
 ```
 
-The operator scaffold and Tenant API contract exist today. See
+The operator, Tenant API, and mock-backed developer portal exist today. See
 [the architecture overview](docs/architecture/overview.md) for component status
 and boundaries.
 
@@ -40,9 +40,9 @@ conditions.
 ## Repository structure
 
 ```text
-operator/            Kubernetes-native Go control plane (scaffolded)
+operator/            Kubernetes-native Go control plane
 apps/platform-api/   Future developer-facing Go API
-apps/web/            Future Next.js and TypeScript portal
+apps/web/            Next.js and TypeScript portal with a mock adapter
 gitops/              Future Tenant desired-state declarations
 platform/            Future central profiles and integrations
 docs/                Architecture, ADR, product, and roadmap records
@@ -54,22 +54,25 @@ tests/               Future cross-component and acceptance tests
 
 | Capability | Status |
 | --- | --- |
-| Stage 0 | **COMPLETE** |
+| Stages 0–12 | **COMPLETE** |
 | Tenant API | **IMPLEMENTED** |
-| Tenant controller (Stages 2–7) | **IMPLEMENTED** |
-| Portal | **PLANNED** |
+| Tenant controller | **IMPLEMENTED** |
+| Stage 12.5 portal | **IMPLEMENTED (MOCK-BACKED)** |
 | Platform API | **PLANNED** |
 
-Stages 1–7 add the cluster-scoped Tenant API and reconcile its Namespace,
-capacity, group access, network isolation, and capability-oriented status.
-Stage 8 adds guarded retain-by-default deletion. There is still no portal or
-Platform API implementation.
-See the [Tenant API reference](docs/architecture/tenant-api.md).
+Stages 1–12 implement the cluster-scoped Tenant API; reconciliation of its
+Namespace, capacity, group access, and network isolation; status and guarded
+deletion; admission and security hardening; and controller observability. The
+Stage 12.5 portal provides the developer workflows through deterministic mock
+data and a typed client boundary. It does not yet include the Go Platform API,
+GitOps write path, or live cluster integration. See the
+[Tenant API reference](docs/architecture/tenant-api.md) and
+[developer portal architecture](docs/architecture/developer-portal.md).
 
 ## Roadmap
 
-Work proceeds in deliberately separated stages. Stage 9 will harden drift and
-idempotency behavior. See [the roadmap](docs/roadmap.md).
+Work proceeds in deliberately separated stages. Stage 13 adds leader election
+and high availability. See [the roadmap](docs/roadmap.md).
 
 ## Local prerequisites
 
@@ -81,7 +84,8 @@ Run `make help`, then `make validate` and `make test`.
 
 ## Evidence status
 
-Repository validation proves the Stage 0 boundaries and generated Tenant API
-contract. Envtest proves defaulting, validation, transition rules, cluster
-scope, and status-subresource behavior against a local API server and etcd. It
-does not claim reconciliation or user-facing functionality.
+Repository validation and envtest cover the API and controller contracts,
+including defaulting, validation, reconciliation, deletion, security, and
+observability behavior. Portal tests validate the mock-backed user workflows
+and typed client boundary. Live multi-node, networking, and end-to-end cluster
+claims remain deferred to the later acceptance stages.

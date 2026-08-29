@@ -9,10 +9,11 @@
 - [x] Stage 6 — NetworkPolicy Profiles
 - [x] Stage 7 — Status and Conditions
 - [x] Stage 8 — Finalizers and Deletion Lifecycle
-- [ ] Stage 9 — Drift Recovery and Idempotency Hardening
-- [ ] Stage 10 — Validation and Defaulting Webhooks
-- [ ] Stage 11 — Multi-Tenancy Security Hardening
-- [ ] Stage 12 — Controller Metrics and Observability
+- [x] Stage 9 — Drift Recovery and Idempotency Hardening
+- [x] Stage 10 — Validation and Defaulting Webhooks
+- [x] Stage 11 — Multi-Tenancy Security Hardening
+- [x] Stage 12 — Controller Metrics and Observability
+- [x] Stage 12.5 — Mock-Backed Developer Portal
 - [ ] Stage 13 — Leader Election and HA
 - [ ] Stage 14 — GitOps Integration
 - [ ] Stage 15 — Go Platform API
@@ -30,3 +31,7 @@ ResourceQuota or LimitRange policy. Stage 5 translates access profiles into
 group-based Kubernetes RBAC. Workload ServiceAccounts remain deferred until an
 application/workload identity model exists. Stage 6 adds the fixed Tenant
 NetworkPolicy set; Stage 7 is the first stage authorized to write status.
+Stages 8–12 add guarded deletion, reconciliation hardening, admission,
+multi-tenancy security, and controller observability. Stage 12.5 establishes
+the portal product and typed client boundaries against deterministic mock data;
+it does not replace the GitOps and Platform API work planned for Stages 14–16.
