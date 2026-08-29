@@ -59,9 +59,7 @@ if git grep -nE 'tenant\.platform\.example\.io/finalizer|Owns\(&.*Namespace' -- 
 	fail 'repository forbids legacy finalizers and garbage-collection ownership'
 fi
 [[ -f apps/web/package.json ]] || fail 'developer portal package is missing'
-if find gitops -type f \( -name '*.yaml' -o -name '*.yml' \) -print -quit | grep -q .; then
-  fail 'unexpected Tenant desired-state YAML'
-fi
+./scripts/validation/validate-gitops.sh
 
 if git grep -nEI '(BEGIN (RSA|OPENSSH|EC|DSA) PRIVATE KEY|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,})' -- . \
   ':(exclude)scripts/validation/validate-repository.sh'; then

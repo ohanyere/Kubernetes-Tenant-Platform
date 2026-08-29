@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help status validate validate-operator validate-web test generate manifests tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check operator-ha-check developer-portal-check platform-api-check
+.PHONY: help status validate validate-operator validate-web test generate manifests tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check operator-ha-check developer-portal-check platform-api-check gitops-check
 
 help: ## Show available root orchestration targets
 	@awk 'BEGIN {FS = ":.*## "; printf "Kubernetes Tenant Platform targets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -11,7 +11,7 @@ status: ## Show stage, branch, remote, and worktree status
 	@printf 'Remotes:\n'; git remote -v
 	@git status --short --branch
 
-validate: validate-operator platform-api-check validate-web ## Validate operator, Platform API, and developer portal contracts
+validate: validate-operator platform-api-check validate-web gitops-check ## Validate operator, Platform API, portal, and GitOps contracts
 
 validate-operator: tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check operator-ha-check ## Validate Stage 0-13 contracts
 	@./scripts/validation/validate-repository.sh
@@ -71,3 +71,6 @@ developer-portal-check: ## Validate Stage 12.5 portal contracts and production b
 
 platform-api-check: ## Validate Stage 12.6 API, contract, RBAC, and deployment boundaries
 	@./scripts/validation/validate-platform-api.sh
+
+gitops-check: ## Validate Stage 14 Tenant source-of-truth and Argo CD boundaries
+	@./scripts/validation/validate-gitops.sh

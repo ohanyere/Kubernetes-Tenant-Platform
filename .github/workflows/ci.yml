@@ -21,6 +21,8 @@ jobs:
         run: make validate
       - name: Verify Platform API module and portal contract
         run: make platform-api-check
+      - name: Verify GitOps source-of-truth boundaries
+        run: make gitops-check
       - name: Verify modules
         run: go mod verify
         working-directory: operator
