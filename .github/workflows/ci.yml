@@ -23,6 +23,8 @@ jobs:
         run: make platform-api-check
       - name: Verify GitOps source-of-truth boundaries
         run: make gitops-check
+      - name: Verify durable audit and lifecycle event boundaries
+        run: make events-check
       - name: Verify modules
         run: go mod verify
         working-directory: operator
