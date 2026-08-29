@@ -38,6 +38,8 @@ required_files=(
   docs/architecture/tenant-deletion.md
   docs/product/developer-experience.md docs/product/tenant-platform.md
   docs/adr/README.md docs/roadmap.md
+  apps/platform-api/go.mod apps/platform-api/cmd/server/main.go
+  apps/platform-api/openapi/platform-api-v1.yaml apps/platform-api/config/kustomization.yaml
 )
 
 for path in "${required_dirs[@]}"; do
@@ -55,9 +57,6 @@ if [[ "$(find operator/config/crd/bases -type f -name '*.yaml' | wc -l)" -ne 1 ]
 fi
 if git grep -nE 'tenant\.platform\.example\.io/finalizer|Owns\(&.*Namespace' -- operator ':!operator/AGENTS.md'; then
 	fail 'repository forbids legacy finalizers and garbage-collection ownership'
-fi
-if find apps/platform-api -type f -name '*.go' -print -quit | grep -q .; then
-  fail 'unexpected Platform API implementation'
 fi
 [[ -f apps/web/package.json ]] || fail 'developer portal package is missing'
 if find gitops -type f \( -name '*.yaml' -o -name '*.yml' \) -print -quit | grep -q .; then

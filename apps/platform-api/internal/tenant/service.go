@@ -25,12 +25,17 @@ const idempotencyAnnotation = "platform.example.io/create-idempotency-hash"
 
 type Service struct {
 	client     client.Client
+	apiReader  client.Reader
 	authorizer authz.Authorizer
 	now        func() time.Time
 }
 
-func New(c client.Client, a authz.Authorizer) *Service {
-	return &Service{client: c, authorizer: a, now: time.Now}
+func New(c client.Client, a authz.Authorizer, readers ...client.Reader) *Service {
+	reader := client.Reader(c)
+	if len(readers) > 0 {
+		reader = readers[0]
+	}
+	return &Service{client: c, apiReader: reader, authorizer: a, now: time.Now}
 }
 
 func (s *Service) List(ctx context.Context, p authz.Principal, r api.ListRequest) (api.ListResponse, error) {
@@ -154,7 +159,7 @@ func (s *Service) Create(ctx context.Context, p authz.Principal, r api.CreateReq
 	if err := s.client.Create(ctx, &t); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			var existing platformv1alpha1.Tenant
-			if getErr := s.client.Get(ctx, client.ObjectKey{Name: name}, &existing); getErr == nil && existing.Annotations[idempotencyAnnotation] == hash {
+			if getErr := s.apiReader.Get(ctx, client.ObjectKey{Name: name}, &existing); getErr == nil && existing.Annotations[idempotencyAnnotation] == hash {
 				return detail(&existing), nil
 			}
 		}
@@ -204,8 +209,14 @@ func (s *Service) Delete(ctx context.Context, p authz.Principal, name string, r 
 	if string(t.UID) != r.ExpectedUID || r.ExpectedUID == "" {
 		return api.Accepted{}, problem.New(409, "conflict", "The Tenant instance changed; refresh it before deletion.")
 	}
+	if r.Policy != "retain" && r.Policy != "delete" {
+		return api.Accepted{}, problem.Validation("The deletion policy is invalid.")
+	}
 	if r.Policy != string(t.Spec.DeletionPolicy) {
-		return api.Accepted{}, problem.New(409, "conflict", "The requested deletion policy does not match current Tenant intent.")
+		t.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicy(r.Policy)
+		if err := s.client.Update(ctx, &t); err != nil {
+			return api.Accepted{}, err
+		}
 	}
 	if r.Policy == "delete" {
 		if err := s.authorizer.Authorize(ctx, p, authz.TenantDeleteApprove, t.Spec.Owner.Team); err != nil {
@@ -222,7 +233,7 @@ func (s *Service) Delete(ctx context.Context, p authz.Principal, name string, r 
 		if err := s.client.Patch(ctx, &t, client.MergeFrom(base)); err != nil {
 			return api.Accepted{}, err
 		}
-		if err := s.client.Get(ctx, client.ObjectKey{Name: name}, &t); err != nil {
+		if err := s.apiReader.Get(ctx, client.ObjectKey{Name: name}, &t); err != nil {
 			return api.Accepted{}, err
 		}
 		if string(t.UID) != r.ExpectedUID || t.Annotations[approvalAnnotation] != string(t.UID) {

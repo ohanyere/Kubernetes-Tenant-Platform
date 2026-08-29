@@ -61,6 +61,11 @@ func main() {
 		logger.Error("Kubernetes client creation failed", "error", err)
 		os.Exit(1)
 	}
+	directReader, err := client.New(restConfig, client.Options{Scheme: scheme})
+	if err != nil {
+		logger.Error("Direct Kubernetes reader creation failed", "error", err)
+		os.Exit(1)
+	}
 	discovery, err := kubernetes.NewForConfig(restConfig)
 	if err != nil {
 		logger.Error("Kubernetes discovery client creation failed", "error", err)
@@ -72,7 +77,7 @@ func main() {
 		authenticator = authz.DevelopmentAuthenticator{}
 	}
 	authorizer := authz.StaticAuthorizer{}
-	service := tenant.New(kubeClient, authorizer)
+	service := tenant.New(kubeClient, authorizer, directReader)
 	ready := func(ctx context.Context) error {
 		_, e := discovery.Discovery().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx)
 		return e

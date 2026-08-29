@@ -89,3 +89,17 @@ func TestRetainAndDestructiveDeleteSafety(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDeletionRequestTranslatesSelectedPolicy(t *testing.T) {
+	tenant := sample("checkout-staging", "checkout")
+	tenant.Spec.Environment = platformv1alpha1.TenantEnvironmentStaging
+	s, p := fixture(t, tenant)
+	req := api.DeleteRequest{ExpectedUID: string(tenant.UID), Policy: "delete"}
+	req.ExactInstanceApproval = &struct {
+		TenantUID    string `json:"tenantUid"`
+		Confirmation string `json:"confirmation"`
+	}{string(tenant.UID), tenant.Name}
+	if _, err := s.Delete(context.Background(), p, tenant.Name, req); err != nil {
+		t.Fatal(err)
+	}
+}
