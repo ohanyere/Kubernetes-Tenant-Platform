@@ -1,0 +1,4 @@
+# Copy this file to .github/CODEOWNERS in the separate desired-state repository.
+/tenants/environments/production/ @platform-production-approvers
+/tenants/environments/staging/ @platform-staging-approvers
+/tenants/ @platform-team

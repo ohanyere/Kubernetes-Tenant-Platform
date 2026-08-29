@@ -1,0 +1,12 @@
+apiVersion: platform.example.io/v1alpha1
+kind: Tenant
+metadata:
+  name: payments-development
+spec:
+  owner:
+    team: payments
+  environment: development
+  resourceProfile: small
+  networkProfile: restricted
+  accessProfile: standard
+  deletionPolicy: retain

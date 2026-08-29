@@ -1,0 +1,39 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: tenant-desired-state
+  namespace: argocd
+spec:
+  generators:
+    - list:
+        elements:
+          - environment: development
+          - environment: staging
+          - environment: production
+  template:
+    metadata:
+      name: tenants-{{environment}}
+    spec:
+      project: tenant-desired-state
+      source:
+        repoURL: REPLACE_WITH_GITOPS_REPOSITORY_URL
+        targetRevision: main
+        path: tenants/environments/{{environment}}
+        directory:
+          recurse: true
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: argocd
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - RespectIgnoreDifferences=true
+      ignoreDifferences:
+        - group: platform.example.io
+          kind: Tenant
+          jsonPointers:
+            - /status
+            - /metadata/finalizers
+            - /metadata/annotations/platform.example.io~1deletion-approved-uid
