@@ -132,7 +132,7 @@ func (h *Handler) platformHealth(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, e)
 		return
 	}
-	h.write(w, 503, map[string]any{"status": "Impaired", "capability": map[string]any{"available": false, "reason": "health_provider_not_configured"}, "controllerAvailable": false, "reconciliationSuccessPercent": 0, "failuresLastHour": 0, "ownershipConflicts": 0, "mutationsLastHour": 0, "queueDepth": 0, "updatedAt": time.Now().UTC()})
+	h.write(w, 200, map[string]any{"status": "Impaired", "capability": map[string]any{"available": false, "reason": "health_provider_not_configured"}, "controllerAvailable": false, "reconciliationSuccessPercent": 0, "failuresLastHour": 0, "ownershipConflicts": 0, "mutationsLastHour": 0, "queueDepth": 0, "updatedAt": time.Now().UTC()})
 }
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()

@@ -1,37 +1,48 @@
-# Platform API frontend contract
+# Platform API contract
 
-## Boundary
+The normative machine-readable contract is
+`apps/platform-api/openapi/platform-api-v1.yaml`. CI checks its routes and
+enums against the TypeScript domain contract; Go HTTP and adapter tests verify
+behavior. Public DTOs are developer-facing and do not embed Kubernetes objects.
 
-```text
-App Router page/component
-        ↓
-application query functions
-        ↓
-PlatformClient interface
-        ↓
-MockPlatformClient (Stage 12.5)
-        ↓ future replacement
-Go Platform API client
-```
+## Routes
 
-`PlatformClient` is the only data/command boundary used by portal workflows. The mock adapter owns deterministic seed data and mutation simulation; pages do not import mock arrays. A future HTTP adapter can replace it without changing route or component contracts. Zod validates Tenant intent at runtime before a create request. Server responses should receive equivalent response-schema validation when the HTTP adapter arrives.
+| Method | Route | Platform action | Result |
+| --- | --- | --- | --- |
+| GET | `/healthz` | public | process health |
+| GET | `/readyz` | public | Kubernetes-dependent readiness |
+| GET | `/api/v1/viewer` | authenticated | UI capabilities |
+| GET | `/api/v1/tenants` | `tenant:list` | filtered page and facets |
+| GET | `/api/v1/tenants/{name}` | `tenant:read` | intent and normalized status |
+| POST | `/api/v1/tenants` | `tenant:create` | typed Tenant creation |
+| PATCH | `/api/v1/tenants/{name}` | `tenant:update` | optimistic intent update |
+| POST | `/api/v1/tenants/{name}/deletion-requests` | `tenant:delete-request`, and `tenant:delete-approve` for destructive cleanup | UID-safe removal |
+| GET | `/api/v1/profiles` | `profile:read` | fixed profile catalog |
+| GET | `/api/v1/activity` | `activity:read` | typed Stage 17 capability limitation |
+| GET | `/api/v1/platform-health` | `platform-health:read` | typed provider-unavailable boundary |
 
-## Requests and responses
+List accepts search, exact team/environment, repeated phase/profile filters, a
+1–100 page size, an opaque cursor, and deterministic field/direction sorting.
+The versioned base64url cursor contains only offset and a query fingerprint; it
+is rejected if malformed or replayed against another query. It never exposes a
+Kubernetes continue token or secret.
 
-`ListTenantsRequest` carries search; team, environment, phase, resource, network, and access filters; opaque cursor; bounded page size; and explicit sort. `ListTenantsResponse` carries only the requested page, next/previous cursors, total and page-size metadata, plus permitted filter facets. Cursors must remain opaque to the UI even though the mock uses numeric offsets.
+Create accepts exactly `intent` and requires `Idempotency-Key`. Update accepts
+only mutable resource/network/access profiles and deletion policy plus
+`expectedGeneration`. Delete accepts the expected UID and current policy;
+destructive cleanup also carries exact UID and Tenant-name confirmation. The
+frontend never sends annotations, finalizers, status, owner references, raw
+metadata, manifests, or child-resource operations.
 
-Create carries the six current Tenant intent fields. Update permits only resource, network, and access profile intent and includes an expected generation. The UI explains reducing capacity, connectivity, or permissions; it does not invent backend admission guarantees.
+Tenant detail contains name/ID, UID, owner team, environment, profiles,
+deletion policy, phase, readiness, namespace presentation, generations, and
+normalized conditions. Conditions expose type, `True|False|Unknown`, reason,
+safe explanation, observed generation, and last transition time. They are not
+raw `metav1.Condition` JSON.
 
-Delete carries the Tenant ID, expected UID, selected retain/delete policy, and for destructive cleanup an exact-instance approval envelope. This models the Stage 8/10 safety outcome without exposing the approval annotation as normal developer UX. The mock explicitly says that it performed no Kubernetes write.
-
-Tenant detail returns developer intent, phase, readiness capabilities, managed-capability descriptions, generation metadata, and an optional future placement presentation object. Readiness conditions preserve bounded controller reasons but replace raw condition JSON and Kubernetes errors with explanation and action guidance.
-
-Activity records have stable type, summary, detail, actor, occurrence time, Tenant identity, and source provenance. All Stage 12.5 records say `mock`; Stage 17 can populate the same contract.
-
-Platform health is an aggregate server-shaped response for reconciliation success, bounded failures, ownership conflicts, successful mutations, queue pressure, and controller availability. A future server may query Stage 12 metrics. Browser code must not query Prometheus, and no health field introduces Tenant, team, namespace, UID, user, or request cardinality.
-
-## Authorization and placement
-
-`ViewerCapabilities` carries role context, scoped teams, and discrete create, edit, delete, advanced-detail, and platform-health permissions. Components condition behavior on capabilities rather than assuming administration. This is not OIDC or production authorization; the API must enforce every operation.
-
-Tenant routes are `/tenants/{tenantId}`, with placement represented only as optional presentation scope. Future multi-cluster metadata therefore does not require CRD fields, cluster selectors in forms, or a route rewrite.
+Errors use `{code,message,requestId,fieldErrors?,details?}`. Supported stable
+codes are `validation_error`, `not_found`, `conflict`, `ownership_conflict`,
+`forbidden`, `deletion_approval_required`, `deletion_blocked`,
+`dependency_unavailable`, and `internal_error`; only codes reached by current
+behavior are emitted. Kubernetes messages, stack traces, credentials, and raw
+objects are never returned.

@@ -8,6 +8,8 @@ export function listRequestFromParams(params: Record<string, string | string[] |
 }
 
 export async function getOverview() {
-  const [tenants, activity, health, viewer] = await Promise.all([platformClient.listTenants({ pageSize: 100, sort: { field: "updatedAt", direction: "desc" } }), platformClient.listActivity({ pageSize: 5 }), platformClient.getPlatformHealth(), platformClient.getViewer()]);
+  const viewer = await platformClient.getViewer();
+  const healthFallback = { status: "Impaired" as const, reconciliationSuccessPercent: 0, failuresLastHour: 0, ownershipConflicts: 0, mutationsLastHour: 0, queueDepth: 0, controllerAvailable: false, updatedAt: new Date(0).toISOString() };
+  const [tenants, activity, health] = await Promise.all([platformClient.listTenants({ pageSize: 100, sort: { field: "updatedAt", direction: "desc" } }), platformClient.listActivity({ pageSize: 5 }), viewer.canViewPlatformHealth ? platformClient.getPlatformHealth().catch(() => healthFallback) : healthFallback]);
   return { tenants: tenants.items, total: tenants.page.total, activity: activity.items, health, viewer };
 }

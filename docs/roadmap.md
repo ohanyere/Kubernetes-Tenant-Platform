@@ -14,6 +14,7 @@
 - [x] Stage 11 — Multi-Tenancy Security Hardening
 - [x] Stage 12 — Controller Metrics and Observability
 - [x] Stage 12.5 — Mock-Backed Developer Portal
+- [x] Stage 12.6 — Go Platform API & Portal Integration (inserted milestone)
 - [ ] Stage 13 — Leader Election and HA
 - [ ] Stage 14 — GitOps Integration
 - [ ] Stage 15 — Go Platform API
