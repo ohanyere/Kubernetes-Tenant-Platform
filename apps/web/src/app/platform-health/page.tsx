@@ -1,5 +1,5 @@
 import { Status } from "@/components/status";
-import { platformClient } from "@/platform/http-client";
+import { platformClient } from "@/platform/platform-client";
 
 export default async function PlatformHealthPage() {
   const viewer = await platformClient.getViewer();

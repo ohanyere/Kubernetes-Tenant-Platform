@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { TenantTable } from "@/components/tenant-table";
-import { platformClient } from "@/platform/http-client";
+import { platformClient } from "@/platform/platform-client";
 import { listRequestFromParams } from "@/platform/queries";
 export default async function TenantsPage({
   searchParams,

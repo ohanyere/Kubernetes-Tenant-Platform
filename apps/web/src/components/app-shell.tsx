@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { isDemoMode } from "@/platform/platform-client";
 const nav = [
   ["Overview", "/"],
   ["Tenants", "/tenants"],
@@ -27,7 +28,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main className="main">
         <header className="topbar">
           <strong>Tenant Platform</strong>
-          <span>Authenticated platform session</span>
+          <span>{isDemoMode ? "Local demo · simulated platform state" : "Authenticated platform session"}</span>
         </header>
         <div className="content">{children}</div>
       </main>

@@ -10,6 +10,7 @@ const readyCapabilities: CapabilityReadiness[] = [
   ["CapacityReady", "Capacity policy is active"],
   ["AccessReady", "Team access is active"],
   ["NetworkReady", "Connectivity policy is active"],
+  ["Ready", "All managed capabilities are ready"],
 ].map(([type, explanation]) => ({
   type: type as CapabilityReadiness["type"],
   state: "True",
@@ -241,55 +242,32 @@ export const mockTenants: TenantDetail[] = seeds.map((seed, index) => {
   };
 });
 
-export const mockActivity: ActivityRecord[] = [
-  [
-    "payments-production",
-    "ownership-conflict",
-    "Networking ownership conflict",
-    "The platform protected an existing resource and did not overwrite it.",
-  ],
-  [
-    "checkout-staging",
-    "capability-ready",
-    "Capacity ready",
-    "The medium capacity profile is active.",
-  ],
-  [
-    "legacy-production",
-    "deletion-approval-required",
-    "Deletion approval required",
-    "Exact-instance approval is needed before managed resources can be removed.",
-  ],
-  [
-    "search-production",
-    "profile-changed",
-    "Access profile changed",
-    "Standard team access replaced read-only access.",
-  ],
-  [
-    "checkout-development",
-    "ready",
-    "Tenant ready",
-    "All managed capabilities are ready.",
-  ],
-  [
-    "catalog-staging",
-    "deletion-blocked",
-    "Capacity reconciliation delayed",
-    "The platform will retry without replacing resources it does not own.",
-  ],
-].map(([tenantId, type, summary, detail], index) => ({
+const activitySeeds = [
+  ["payments-production", "lifecycle", "tenant.degraded", "Tenant degraded", "Networking ownership conflict protected the existing resource."],
+  ["payments-production", "lifecycle", "tenant.capability.changed", "Network readiness changed", "NetworkReady became False with reason OwnershipConflict."],
+  ["legacy-production", "audit", "tenant.delete.requested", "Tenant retirement requested", "Retain deletion was requested; managed infrastructure remains."],
+  ["risk-production", "gitops", "gitops.change.awaiting_merge", "Destructive change awaiting approval", "Desired-state removal has not merged and runtime cleanup has not started."],
+  ["search-production", "audit", "tenant.update.requested", "Tenant change requested", "Standard team access replaced read-only access."],
+  ["checkout-development", "lifecycle", "tenant.ready", "Tenant ready", "All managed capabilities are ready."],
+  ["checkout-development", "lifecycle", "tenant.capability.changed", "Network ready", "NetworkReady became True."],
+  ["checkout-development", "lifecycle", "tenant.observed", "Tenant observed", "The runtime observed the merged desired generation."],
+  ["checkout-development", "gitops", "gitops.change.merged", "GitOps change merged", "The approved desired-state change merged."],
+  ["checkout-development", "gitops", "gitops.change.awaiting_merge", "GitOps change awaiting merge", "The proposed change is waiting for review."],
+  ["checkout-development", "gitops", "gitops.change.proposed", "GitOps change proposed", "A reviewable desired-state change was created."],
+  ["checkout-development", "audit", "tenant.create.requested", "Tenant requested", "Avery Morgan requested this Tenant."],
+  ["catalog-staging", "lifecycle", "tenant.degraded", "Capacity reconciliation delayed", "The platform will retry without unsafe replacement."],
+] as const;
+
+export const mockActivity: ActivityRecord[] = activitySeeds.map(([tenantId, category, eventType, summary, detail], index) => ({
   id: `activity-${index}`,
   tenantId,
   tenantName: tenantId,
-  category:
-    type === "requested" || type === "profile-changed"
-      ? ("audit" as const)
-      : ("lifecycle" as const),
-  eventType: `tenant.${type}`,
+  category,
+  eventType,
   summary,
   detail,
   occurredAt: new Date(Date.parse(now) - index * 2_700_000).toISOString(),
-  actor: index === 3 ? "Avery Morgan" : "Tenant controller",
-  source: "mock",
+  actor: category === "audit" ? "Avery Morgan" : category === "gitops" ? "GitOps observer" : "Tenant lifecycle observer",
+  operationId: `demo-operation-${Math.floor(index / 4) + 1}`,
+  source: category === "audit" ? "platform-api" : category === "gitops" ? "git-provider" : "tenant-controller",
 }));

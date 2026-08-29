@@ -1,4 +1,4 @@
-import { platformClient } from "@/platform/http-client";
+import { platformClient } from "@/platform/platform-client";
 import type { ProfileDefinition } from "@/domain/platform";
 export default async function ProfilesPage() {
   const catalog = await platformClient.getProfiles();

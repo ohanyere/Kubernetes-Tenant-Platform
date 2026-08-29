@@ -1,5 +1,5 @@
 import type { ListTenantsRequest, TenantPhase } from "@/domain/platform";
-import { platformClient } from "./http-client";
+import { platformClient } from "./platform-client";
 
 export function listRequestFromParams(
   params: Record<string, string | string[] | undefined>,

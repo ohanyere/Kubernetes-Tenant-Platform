@@ -2,6 +2,7 @@ import { profileCatalog } from "@/domain/profiles";
 import {
   tenantIntentSchema,
   type ListTenantsRequest,
+  type PlatformHealth,
   type TenantDetail,
 } from "@/domain/platform";
 import type { PlatformClient } from "./client";
@@ -11,6 +12,9 @@ const clone = <T>(value: T): T => structuredClone(value);
 
 export class MockPlatformClient implements PlatformClient {
   private tenants = clone(mockTenants);
+  private activity = clone(mockActivity);
+  private sequence = 1;
+  private readonly now = "2026-08-28T14:05:00.000Z";
 
   async getViewer() {
     return {
@@ -89,11 +93,11 @@ export class MockPlatformClient implements PlatformClient {
     const tenant: TenantDetail = {
       ...intent,
       id,
-      uid: `mock-${crypto.randomUUID()}`,
+      uid: `demo-tenant-${this.sequence++}`,
       name: id,
       phase: "Pending",
       ready: false,
-      updatedAt: new Date().toISOString(),
+      updatedAt: this.now,
       generation: 1,
       observedGeneration: 0,
       capabilities: [
@@ -101,13 +105,14 @@ export class MockPlatformClient implements PlatformClient {
         "CapacityReady",
         "AccessReady",
         "NetworkReady",
+        "Ready",
       ].map((type) => ({
         type: type as TenantDetail["capabilities"][number]["type"],
         state: "Unknown",
         reason: "Requested",
         explanation:
           "The mock platform accepted this request; no Kubernetes mutation occurred.",
-        lastTransitionAt: new Date().toISOString(),
+        lastTransitionAt: this.now,
       })),
       managedCapabilities: [
         "Environment boundary",
@@ -117,6 +122,9 @@ export class MockPlatformClient implements PlatformClient {
       ],
     };
     this.tenants.unshift(tenant);
+    this.record(id, "audit", "tenant.create.requested", "Tenant requested", "The demo accepted the validated Tenant intent.");
+    this.record(id, "gitops", "gitops.change.proposed", "GitOps change proposed", "A simulated reviewable desired-state change was created.");
+    this.record(id, "gitops", "gitops.change.awaiting_merge", "GitOps change awaiting merge", "The simulated change is waiting for approval.");
     return {
       accepted: true,
       tenant: clone(tenant),
@@ -133,12 +141,22 @@ export class MockPlatformClient implements PlatformClient {
     if (!tenant) throw new Error("Tenant not found");
     if (tenant.generation !== request.expectedGeneration)
       throw new Error("Tenant changed; refresh before trying again");
-    Object.assign(tenant, request.changes, {
+    const validated = tenantIntentSchema.parse({
+      team: tenant.team,
+      environment: tenant.environment,
+      resourceProfile: request.changes.resourceProfile ?? tenant.resourceProfile,
+      networkProfile: request.changes.networkProfile ?? tenant.networkProfile,
+      accessProfile: request.changes.accessProfile ?? tenant.accessProfile,
+      deletionPolicy: request.changes.deletionPolicy ?? tenant.deletionPolicy,
+    });
+    Object.assign(tenant, validated, {
       generation: tenant.generation + 1,
       phase: "Provisioning",
       ready: false,
-      updatedAt: new Date().toISOString(),
+      updatedAt: this.now,
     });
+    this.record(tenant.id, "audit", "tenant.update.requested", "Tenant change requested", "The demo accepted the mutable profile changes.");
+    this.record(tenant.id, "gitops", "gitops.change.proposed", "GitOps change proposed", "A simulated profile change was proposed.");
     return {
       accepted: true,
       tenant: clone(tenant),
@@ -159,6 +177,12 @@ export class MockPlatformClient implements PlatformClient {
       throw new Error(
         "Exact Tenant instance approval is required for destructive cleanup",
       );
+    const stored = this.tenants.find((item) => item.id === tenant.id)!;
+    stored.phase = "Terminating";
+    stored.ready = false;
+    stored.updatedAt = this.now;
+    this.record(tenant.id, "audit", "tenant.delete.requested", "Tenant retirement requested", request.policy === "retain" ? "Managed infrastructure will remain." : "Destructive cleanup requires this exact-instance approval.");
+    if (request.policy === "delete") this.record(tenant.id, "audit", "tenant.delete.approved", "Destructive deletion approved", "Approval matched the exact simulated Tenant UID and name.");
     return {
       accepted: true,
       change: mockChange(
@@ -172,8 +196,8 @@ export class MockPlatformClient implements PlatformClient {
   }
   async listActivity(request: Parameters<PlatformClient["listActivity"]>[0]) {
     const filtered = request.tenantId
-      ? mockActivity.filter((item) => item.tenantId === request.tenantId)
-      : mockActivity;
+      ? this.activity.filter((item) => item.tenantId === request.tenantId)
+      : this.activity;
     const offset = Number.parseInt(request.cursor ?? "0", 10) || 0;
     return {
       items: clone(filtered.slice(offset, offset + request.pageSize)),
@@ -183,10 +207,26 @@ export class MockPlatformClient implements PlatformClient {
           : undefined,
     };
   }
+
+  private record(tenantId: string, category: "audit" | "gitops" | "lifecycle", eventType: string, summary: string, detail: string) {
+    this.activity.unshift({
+      id: `demo-event-${this.sequence++}`,
+      tenantId,
+      tenantName: tenantId,
+      category,
+      eventType,
+      summary,
+      detail,
+      occurredAt: this.now,
+      actor: category === "audit" ? "Avery Morgan" : "GitOps observer",
+      operationId: `demo-operation-${this.sequence}`,
+      source: category === "audit" ? "platform-api" : "git-provider",
+    });
+  }
   async getProfiles() {
     return clone(profileCatalog);
   }
-  async getPlatformHealth() {
+  async getPlatformHealth(): Promise<PlatformHealth> {
     return {
       status: "Impaired" as const,
       reconciliationSuccessPercent: 98.7,
@@ -214,6 +254,6 @@ function mockChange(
     operation,
     state: "awaiting-merge" as const,
     message,
-    submittedAt: new Date().toISOString(),
+    submittedAt: "2026-08-28T14:05:00.000Z",
   };
 }

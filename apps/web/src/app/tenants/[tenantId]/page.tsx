@@ -3,7 +3,7 @@ import { ActivityList } from "@/components/activity-list";
 import { Status } from "@/components/status";
 import { TenantActions } from "@/components/tenant-actions";
 import { profileDefinition } from "@/domain/profiles";
-import { platformClient } from "@/platform/http-client";
+import { platformClient } from "@/platform/platform-client";
 const capabilityName = {
   NamespaceReady: "Environment",
   CapacityReady: "Capacity",

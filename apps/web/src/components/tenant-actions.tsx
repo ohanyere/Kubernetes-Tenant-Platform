@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { TenantDetail } from "@/domain/platform";
 import { profileCatalog } from "@/domain/profiles";
-import { platformClient } from "@/platform/http-client";
+import { platformClient } from "@/platform/platform-client";
 
 export function TenantActions({
   tenant,

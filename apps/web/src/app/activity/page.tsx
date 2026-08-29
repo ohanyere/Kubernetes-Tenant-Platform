@@ -1,5 +1,5 @@
 import { ActivityList } from "@/components/activity-list";
-import { platformClient } from "@/platform/http-client";
+import { platformClient } from "@/platform/platform-client";
 export default async function ActivityPage() {
   const activity = await platformClient.listActivity({ pageSize: 50 });
   return (

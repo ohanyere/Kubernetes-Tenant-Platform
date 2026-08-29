@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { profileCatalog, profileDefinition } from "@/domain/profiles";
 import { tenantIntentSchema, type TenantIntent } from "@/domain/platform";
-import { platformClient } from "@/platform/http-client";
+import { platformClient } from "@/platform/platform-client";
 
 const defaults: TenantIntent = {
   team: "",

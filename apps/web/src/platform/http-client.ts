@@ -140,7 +140,7 @@ function apiBaseURL() {
     );
   return `${value.replace(/\/$/, "")}/api/v1`;
 }
-export const platformClient: PlatformClient = new HttpPlatformClient(
+export const httpPlatformClient: PlatformClient = new HttpPlatformClient(
   "",
   async (input, init) => fetch(`${apiBaseURL()}${String(input)}`, init),
 );
