@@ -62,6 +62,9 @@ tests/               Future cross-component and acceptance tests
 | Platform API | **IMPLEMENTED** |
 | Operator HA | **IMPLEMENTED (STATIC VALIDATION)** |
 | Tenant GitOps | **IMPLEMENTED (OFFLINE VALIDATION)** |
+| Stage 15 — Go Platform API | **SATISFIED EARLY (STAGE 12.6)** |
+| Stage 16 — Next.js Developer Portal | **SATISFIED EARLY (STAGES 12.5/12.6)** |
+| Stage 17 — Durable Audit and Platform Events | **CURRENT** |
 
 Stages 1–14 implement the cluster-scoped Tenant API; reconciliation of its
 Namespace, capacity, group access, and network isolation; status and guarded

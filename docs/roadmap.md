@@ -17,9 +17,9 @@
 - [x] Stage 12.6 — Go Platform API & Portal Integration (inserted milestone)
 - [x] Stage 13 — Leader Election and HA
 - [x] Stage 14 — GitOps Integration
-- [ ] Stage 15 — Go Platform API
-- [ ] Stage 16 — Next.js Developer Portal
-- [ ] Stage 17 — Audit and Events
+- [x] Stage 15 — SATISFIED EARLY by the Stage 12.6 Go Platform API
+- [x] Stage 16 — SATISFIED EARLY by the Stage 12.5 portal and Stage 12.6 integration
+- [ ] Stage 17 — CURRENT: Durable Audit and Platform Events
 - [ ] Stage 18 — Failure Injection / Resilience Testing
 - [ ] Stage 19 — Live Kubernetes Acceptance
 - [ ] Stage 20 — Portfolio and Demo Hardening
