@@ -47,8 +47,10 @@ rotation; a working cert-manager installation and valid TLS material are runtime
 prerequisites.
 
 Because only DELETE matches, webhook outage fails Tenant deletion closed without
-blocking Tenant creation, profile changes, or normal reconciliation. Production
-multi-replica webhook availability remains future HA work.
+blocking Tenant creation, profile changes, or normal reconciliation. Stage 13
+runs three managers; controller-runtime serves webhooks on leaders and followers,
+and the shared Service and certificate identity cover every ready replica. This
+is static availability design, not a live zero-downtime claim.
 
 ValidatingAdmissionPolicy was considered but is not added in parallel. The
 current design keeps declarative validation in CRD/CEL and expresses the shared

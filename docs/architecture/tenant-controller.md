@@ -78,3 +78,8 @@ model to Namespace existence and platform-owned metadata.
 Stage 9 requires a fully converged request to perform zero writes. See
 [Reconciliation hardening](reconciliation-hardening.md) for cached and strong
 read boundaries, race handling, partial progress, and termination precedence.
+
+Stage 13 runs three manager processes behind one Lease. Controller-runtime starts
+this controller only on the elected manager; followers continue serving the
+webhook and process endpoints. Leader transitions reuse this unchanged,
+idempotent reconciliation contract. See [Operator high availability](operator-high-availability.md).

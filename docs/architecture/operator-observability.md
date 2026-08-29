@@ -17,3 +17,10 @@ The default manager keeps authenticated and authorized HTTPS metrics on port `ht
 The dashboard at `docs/observability/tenant-operator-dashboard.json` is an aggregate platform-operator view. Alert thresholds are provisional operational defaults, not SLOs; Stage 23 load testing must calibrate them. Metrics collection is in-process and does not affect readiness, health, or reconciliation success.
 
 No live Prometheus/Grafana stack was available for Stage 12. Runtime scraping, alert evaluation, dashboard rendering, webhook TLS, and live CNI/PSA/RBAC behavior therefore remain production-environment acceptance work.
+
+Stage 13 may expose metrics from all three manager replicas because the metrics
+server does not require leadership. Existing counter expressions aggregate
+replicas with `sum`, and latency aggregates buckets with `sum by (le)` before
+`histogram_quantile`. No leader-specific custom metric or identity label is
+added; the Lease and dependency-provided logs/events are the authoritative
+election signals.

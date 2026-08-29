@@ -6,8 +6,8 @@ help: ## Show available root orchestration targets
 	@awk 'BEGIN {FS = ":.*## "; printf "Kubernetes Tenant Platform targets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 status: ## Show stage, branch, remote, and worktree status
-	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: COMPLETE\nStage 3: COMPLETE\nStage 4: COMPLETE\nStage 5: COMPLETE\nStage 6: COMPLETE\nStage 7: COMPLETE\nStage 8: COMPLETE\nStage 9: COMPLETE\nStage 10: COMPLETE\nStage 11: COMPLETE\nStage 12: COMPLETE\nStage 12.5: IMPLEMENTED\nStage 13: NOT STARTED\nPlatform API: PLANNED\n'
-	@printf 'Stage 12.6: IMPLEMENTED\nBranch: '; git branch --show-current
+	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: COMPLETE\nStage 3: COMPLETE\nStage 4: COMPLETE\nStage 5: COMPLETE\nStage 6: COMPLETE\nStage 7: COMPLETE\nStage 8: COMPLETE\nStage 9: COMPLETE\nStage 10: COMPLETE\nStage 11: COMPLETE\nStage 12: COMPLETE\nStage 12.5: COMPLETE\nStage 12.6: COMPLETE\nStage 13: COMPLETE\nStage 14: NOT STARTED\n'
+	@printf 'Branch: '; git branch --show-current
 	@printf 'Remotes:\n'; git remote -v
 	@git status --short --branch
 

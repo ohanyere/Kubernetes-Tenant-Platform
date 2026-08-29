@@ -15,11 +15,11 @@ central policy and an idempotent operator implement those details consistently.
 The mature request path is:
 
 ```text
-Developer -> Next.js portal -> Go Platform API -> Git -> Argo CD
-          -> Tenant custom resource -> Go operator -> Kubernetes resources
+Developer -> Next.js portal -> Go Platform API -> Tenant custom resource
+          -> HA Go operator -> Kubernetes resources
 ```
 
-The operator, Tenant API, and mock-backed developer portal exist today. See
+The HA operator, Tenant API, Platform API, and developer portal exist today. See
 [the architecture overview](docs/architecture/overview.md) for component status
 and boundaries.
 
@@ -41,8 +41,8 @@ conditions.
 
 ```text
 operator/            Kubernetes-native Go control plane
-apps/platform-api/   Future developer-facing Go API
-apps/web/            Next.js and TypeScript portal with a mock adapter
+apps/platform-api/   Developer-facing Go API
+apps/web/            Next.js portal with HTTP and test mock adapters
 gitops/              Future Tenant desired-state declarations
 platform/            Future central profiles and integrations
 docs/                Architecture, ADR, product, and roadmap records
@@ -54,25 +54,25 @@ tests/               Future cross-component and acceptance tests
 
 | Capability | Status |
 | --- | --- |
-| Stages 0–12 | **COMPLETE** |
+| Stages 0–13 | **COMPLETE** |
 | Tenant API | **IMPLEMENTED** |
 | Tenant controller | **IMPLEMENTED** |
-| Stage 12.5 portal | **IMPLEMENTED (MOCK-BACKED)** |
-| Platform API | **PLANNED** |
+| Developer portal | **IMPLEMENTED** |
+| Platform API | **IMPLEMENTED** |
+| Operator HA | **IMPLEMENTED (STATIC VALIDATION)** |
 
-Stages 1–12 implement the cluster-scoped Tenant API; reconciliation of its
+Stages 1–13 implement the cluster-scoped Tenant API; reconciliation of its
 Namespace, capacity, group access, and network isolation; status and guarded
-deletion; admission and security hardening; and controller observability. The
-Stage 12.5 portal provides the developer workflows through deterministic mock
-data and a typed client boundary. It does not yet include the Go Platform API,
-GitOps write path, or live cluster integration. See the
+deletion; admission and security hardening; controller observability; the
+developer portal and Platform API; and Lease-serialized three-replica manager
+deployment. GitOps and live HA validation remain future work. See the
 [Tenant API reference](docs/architecture/tenant-api.md) and
 [developer portal architecture](docs/architecture/developer-portal.md).
 
 ## Roadmap
 
-Work proceeds in deliberately separated stages. Stage 13 adds leader election
-and high availability. See [the roadmap](docs/roadmap.md).
+Work proceeds in deliberately separated stages. Stage 14 is GitOps integration.
+See [the roadmap](docs/roadmap.md).
 
 ## Local prerequisites
 
@@ -85,7 +85,7 @@ Run `make help`, then `make validate` and `make test`.
 ## Evidence status
 
 Repository validation and envtest cover the API and controller contracts,
-including defaulting, validation, reconciliation, deletion, security, and
-observability behavior. Portal tests validate the mock-backed user workflows
-and typed client boundary. Live multi-node, networking, and end-to-end cluster
+including defaulting, validation, reconciliation, deletion, security,
+observability, and static HA behavior. Portal/API tests validate the developer
+workflow boundary. Live failover, multi-node, networking, and end-to-end cluster
 claims remain deferred to the later acceptance stages.
