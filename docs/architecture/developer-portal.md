@@ -1,5 +1,11 @@
 # Developer portal product architecture
 
+The portal has two explicit client modes. `http` is the default and preserves
+browser → same-origin proxy → Platform API. `mock` is activated by
+`npm run dev:mock` and supplies deterministic process-local state through the
+same `PlatformClient`; it never activates implicitly. See the
+[local demo guide](../development/local-demo.md).
+
 ## Product principles and personas
 
 The portal starts with developer intent and explains platform decisions. It hides Kubernetes primitives by default, uses safe defaults, progressively discloses controller detail, and never treats status color as the only signal.

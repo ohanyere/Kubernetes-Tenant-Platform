@@ -1,5 +1,11 @@
 # Platform API architecture
 
+Dependency failures are translated at adapter/API boundaries and mutations
+remain fail-closed when their required request audit cannot be persisted. Retry,
+partial-side-effect, observer, and destructive-read semantics are catalogued in
+[resilience](resilience.md). The local portal demo does not run or replace this
+service.
+
 ## Intent boundary
 
 The Go Platform API is the product and authorization boundary between the

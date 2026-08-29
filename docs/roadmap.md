@@ -20,7 +20,7 @@
 - [x] Stage 15 — SATISFIED EARLY by the Stage 12.6 Go Platform API
 - [x] Stage 16 — SATISFIED EARLY by the Stage 12.5 portal and Stage 12.6 integration
 - [x] Stage 17 — Durable Audit and Platform Events
-- [ ] Stage 18 — Failure Injection / Resilience Testing
+- [x] Stage 18 — Failure Injection, Resilience & Infrastructure-Free Demo Mode
 - [ ] Stage 19 — Live Kubernetes Acceptance
 - [ ] Stage 20 — Portfolio and Demo Hardening
 

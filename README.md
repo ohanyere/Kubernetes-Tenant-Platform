@@ -31,6 +31,18 @@ developer selects an owner, environment, and governed resource, network, and
 access profiles. They do not author `Namespace`, `ResourceQuota`, `LimitRange`,
 `RoleBinding`, `NetworkPolicy`, or `ServiceAccount` YAML.
 
+### Run the infrastructure-free local demo
+
+```sh
+cd apps/web
+npm ci
+npm run dev:mock
+```
+
+Open <http://localhost:3000>. The demo uses deterministic simulated platform
+state and requires no Platform API, Kubernetes, GitHub, Argo CD, PostgreSQL, or
+cloud credentials. See [local demo](docs/development/local-demo.md).
+
 ## Why an operator
 
 Tenant provisioning is continuous reconciliation, not a one-shot script. When
@@ -65,6 +77,7 @@ tests/               Future cross-component and acceptance tests
 | Stage 15 — Go Platform API | **SATISFIED EARLY (STAGE 12.6)** |
 | Stage 16 — Next.js Developer Portal | **SATISFIED EARLY (STAGES 12.5/12.6)** |
 | Stage 17 — Durable Audit and Platform Events | **COMPLETE** |
+| Stage 18 — Failure Injection, Resilience & Infrastructure-Free Demo | **COMPLETE** |
 
 Stages 1–14 implement the cluster-scoped Tenant API; reconciliation of its
 Namespace, capacity, group access, and network isolation; status and guarded
@@ -77,8 +90,9 @@ CD, and HA validation remain future work. See the
 
 ## Roadmap
 
-Work proceeds in deliberately separated stages. Stage 17 durable audit and
-platform events are complete; Stage 18 has not started.
+Work proceeds in deliberately separated stages. Stage 18 deterministic
+resilience and demo work is complete; Stage 19 live Kubernetes acceptance has
+not started.
 See [the roadmap](docs/roadmap.md).
 
 ## Local prerequisites

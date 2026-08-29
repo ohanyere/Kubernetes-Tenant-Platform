@@ -1,22 +1,32 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help status validate validate-operator validate-web test generate manifests tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check operator-ha-check developer-portal-check platform-api-check gitops-check events-check
+.PHONY: help status validate validate-operator validate-web test generate manifests demo demo-check resilience-check tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check operator-ha-check developer-portal-check platform-api-check gitops-check events-check
 
 help: ## Show available root orchestration targets
 	@awk 'BEGIN {FS = ":.*## "; printf "Kubernetes Tenant Platform targets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 status: ## Show stage, branch, remote, and worktree status
 	@printf 'Stage 0: COMPLETE\nStage 1: COMPLETE\nStage 2: COMPLETE\nStage 3: COMPLETE\nStage 4: COMPLETE\nStage 5: COMPLETE\nStage 6: COMPLETE\nStage 7: COMPLETE\nStage 8: COMPLETE\nStage 9: COMPLETE\nStage 10: COMPLETE\nStage 11: COMPLETE\nStage 12: COMPLETE\nStage 12.5: COMPLETE\nStage 12.6: COMPLETE\nStage 13: COMPLETE\nStage 14: COMPLETE\nStage 15: SATISFIED EARLY (Stage 12.6)\nStage 16: SATISFIED EARLY (Stages 12.5/12.6)\nStage 17: COMPLETE\n'
+	@printf 'Stage 18: COMPLETE\n'
 	@printf 'Branch: '; git branch --show-current
 	@printf 'Remotes:\n'; git remote -v
 	@git status --short --branch
 
-validate: validate-operator platform-api-check validate-web gitops-check events-check ## Validate operator, Platform API, portal, GitOps, and events contracts
+validate: validate-operator platform-api-check validate-web gitops-check events-check resilience-check ## Validate operator, API, portal, GitOps, events, and resilience contracts
 
 validate-operator: tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check operator-ha-check ## Validate Stage 0-13 contracts
 	@./scripts/validation/validate-repository.sh
 
 validate-web: developer-portal-check ## Validate Stage 12.5 without invoking Go linking
+
+demo: ## Run the infrastructure-free local portal demo
+	@cd apps/web && npm run dev:mock
+
+demo-check: ## Test demo provider and explicit client selection without a server
+	@cd apps/web && npm test -- src/platform/platform-client.test.ts src/platform/demo/client.test.ts
+
+resilience-check: demo-check ## Validate Stage 18 deterministic resilience boundaries
+	@./scripts/validation/validate-resilience.sh
 
 test: ## Run operator tests through the Kubebuilder Makefile
 	@$(MAKE) -C operator test
