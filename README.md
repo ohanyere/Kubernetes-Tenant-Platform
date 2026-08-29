@@ -64,7 +64,7 @@ tests/               Future cross-component and acceptance tests
 | Tenant GitOps | **IMPLEMENTED (OFFLINE VALIDATION)** |
 | Stage 15 — Go Platform API | **SATISFIED EARLY (STAGE 12.6)** |
 | Stage 16 — Next.js Developer Portal | **SATISFIED EARLY (STAGES 12.5/12.6)** |
-| Stage 17 — Durable Audit and Platform Events | **CURRENT** |
+| Stage 17 — Durable Audit and Platform Events | **COMPLETE** |
 
 Stages 1–14 implement the cluster-scoped Tenant API; reconciliation of its
 Namespace, capacity, group access, and network isolation; status and guarded
@@ -77,8 +77,8 @@ CD, and HA validation remain future work. See the
 
 ## Roadmap
 
-Work proceeds in deliberately separated stages. Stage 14 GitOps integration is
-complete; no later stage has started.
+Work proceeds in deliberately separated stages. Stage 17 durable audit and
+platform events are complete; Stage 18 has not started.
 See [the roadmap](docs/roadmap.md).
 
 ## Local prerequisites

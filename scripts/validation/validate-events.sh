@@ -5,7 +5,7 @@ fail(){ printf 'events validation error: %s\n' "$*" >&2; exit 1; }
 
 grep -q 'Stage 15 — SATISFIED EARLY' docs/roadmap.md || fail 'Stage 15 early satisfaction is not recorded'
 grep -q 'Stage 16 — SATISFIED EARLY' docs/roadmap.md || fail 'Stage 16 early satisfaction is not recorded'
-grep -q 'Stage 17 — CURRENT' docs/roadmap.md || fail 'Stage 17 is not current'
+grep -q '\[x\] Stage 17 — Durable Audit and Platform Events' docs/roadmap.md || fail 'Stage 17 is not complete'
 grep -q 'const SchemaVersion = 1' apps/platform-api/internal/events/model.go || fail 'event schema version 1 missing'
 grep -q 'dedupe_key TEXT NOT NULL UNIQUE' apps/platform-api/migrations/000001_events.up.sql || fail 'database dedupe constraint missing'
 grep -q 'BIGSERIAL PRIMARY KEY' apps/platform-api/migrations/000001_events.up.sql || fail 'stable event sequence missing'
