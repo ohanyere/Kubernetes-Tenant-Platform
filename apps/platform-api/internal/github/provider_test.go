@@ -3,11 +3,20 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type failingTokenSource struct{ err error }
+
+func (s failingTokenSource) Token(context.Context) (string, error) { return "", s.err }
 
 func TestProviderUsesAuthenticatedGitHubContract(t *testing.T) {
 	calls := []string{}
@@ -65,6 +74,21 @@ func TestProviderMapsRateLimitWithoutLeakingPayload(t *testing.T) {
 	_, err := p.DefaultBranchHead(context.Background(), "main")
 	if err == nil || strings.Contains(err.Error(), "must-not-leak") {
 		t.Fatalf("unsafe error: %v", err)
+	}
+}
+
+func TestProviderMapsNetworkFailuresAndSecretsToStableSafeErrors(t *testing.T) {
+	for _, transportErr := range []error{errors.New("connection refused: token=secret"), context.DeadlineExceeded} {
+		p := New("https://example.invalid", "owner", "repo", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, transportErr })}, StaticDevelopmentToken("super-secret-token"))
+		_, err := p.DefaultBranchHead(context.Background(), "main")
+		if err == nil || err.Error() != "GitHub is unavailable." || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("unsafe or unstable transport error: %v", err)
+		}
+	}
+	p := New("https://example.invalid", "owner", "repo", http.DefaultClient, failingTokenSource{err: errors.New("private-key-material")})
+	_, err := p.DefaultBranchHead(context.Background(), "main")
+	if err == nil || err.Error() != "GitHub authentication is unavailable." || strings.Contains(err.Error(), "private-key-material") {
+		t.Fatalf("authentication detail leaked: %v", err)
 	}
 }
 
