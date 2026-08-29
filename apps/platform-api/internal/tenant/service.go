@@ -12,6 +12,7 @@ import (
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/api"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/authz"
+	"example.invalid/kubernetes-tenant-platform/platform-api/internal/desiredstate"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/pagination"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/problem"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -28,7 +29,10 @@ type Service struct {
 	apiReader  client.Reader
 	authorizer authz.Authorizer
 	now        func() time.Time
+	writer     desiredstate.Writer
 }
+
+func (s *Service) WithWriter(w desiredstate.Writer) *Service { s.writer = w; return s }
 
 func New(c client.Client, a authz.Authorizer, readers ...client.Reader) *Service {
 	reader := client.Reader(c)
@@ -142,17 +146,25 @@ func (s *Service) Get(ctx context.Context, p authz.Principal, name string) (api.
 	}
 	return detail(&t), nil
 }
-func (s *Service) Create(ctx context.Context, p authz.Principal, r api.CreateRequest, key string) (api.TenantDetail, error) {
+func (s *Service) Create(ctx context.Context, p authz.Principal, r api.CreateRequest, key string) (api.MutationResponse, error) {
 	if err := s.authorizer.Authorize(ctx, p, authz.TenantCreate, r.Intent.Team); err != nil {
-		return api.TenantDetail{}, err
+		return api.MutationResponse{}, err
 	}
 	if err := validateIntent(r.Intent); err != nil {
-		return api.TenantDetail{}, err
+		return api.MutationResponse{}, err
 	}
 	if key == "" || len(key) > 128 {
-		return api.TenantDetail{}, problem.Validation("A valid Idempotency-Key header is required.")
+		return api.MutationResponse{}, problem.Validation("A valid Idempotency-Key header is required.")
 	}
 	name := r.Intent.Team + "-" + r.Intent.Environment
+	if s.writer != nil {
+		digest := desiredstate.Digest(key, desiredstate.Create, name, &r.Intent)
+		change, err := s.writer.Propose(ctx, desiredstate.Request{Operation: desiredstate.Create, TenantName: name, Intent: &r.Intent, IdempotencyDigest: digest})
+		if err != nil {
+			return api.MutationResponse{}, err
+		}
+		return api.MutationResponse{Accepted: true, Change: change}, nil
+	}
 	hashBytes := sha256.Sum256([]byte(key + "\x00" + fmt.Sprintf("%v", r.Intent)))
 	hash := hex.EncodeToString(hashBytes[:])
 	t := platformv1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: map[string]string{idempotencyAnnotation: hash}}, Spec: platformv1alpha1.TenantSpec{Owner: platformv1alpha1.TenantOwner{Team: r.Intent.Team}, Environment: platformv1alpha1.TenantEnvironment(r.Intent.Environment), ResourceProfile: platformv1alpha1.ResourceProfile(r.Intent.ResourceProfile), NetworkProfile: platformv1alpha1.NetworkProfile(r.Intent.NetworkProfile), AccessProfile: platformv1alpha1.AccessProfile(r.Intent.AccessProfile), DeletionPolicy: platformv1alpha1.TenantDeletionPolicy(r.Intent.DeletionPolicy)}}
@@ -160,23 +172,25 @@ func (s *Service) Create(ctx context.Context, p authz.Principal, r api.CreateReq
 		if apierrors.IsAlreadyExists(err) {
 			var existing platformv1alpha1.Tenant
 			if getErr := s.apiReader.Get(ctx, client.ObjectKey{Name: name}, &existing); getErr == nil && existing.Annotations[idempotencyAnnotation] == hash {
-				return detail(&existing), nil
+				d := detail(&existing)
+				return directResponse("create", name, "Tenant exists and matches the idempotent request.", &d, s.now()), nil
 			}
 		}
-		return api.TenantDetail{}, err
+		return api.MutationResponse{}, err
 	}
-	return detail(&t), nil
+	d := detail(&t)
+	return directResponse("create", name, "Tenant was written directly for development.", &d, s.now()), nil
 }
-func (s *Service) Update(ctx context.Context, p authz.Principal, name string, r api.UpdateRequest) (api.TenantDetail, error) {
+func (s *Service) Update(ctx context.Context, p authz.Principal, name string, r api.UpdateRequest, key string) (api.MutationResponse, error) {
 	var t platformv1alpha1.Tenant
 	if err := s.client.Get(ctx, client.ObjectKey{Name: name}, &t); err != nil {
-		return api.TenantDetail{}, err
+		return api.MutationResponse{}, err
 	}
 	if err := s.authorizer.Authorize(ctx, p, authz.TenantUpdate, t.Spec.Owner.Team); err != nil {
-		return api.TenantDetail{}, err
+		return api.MutationResponse{}, err
 	}
 	if t.Generation != r.ExpectedGeneration {
-		return api.TenantDetail{}, problem.New(409, "conflict", "The Tenant changed; refresh it before trying again.")
+		return api.MutationResponse{}, problem.New(409, "conflict", "The Tenant changed; refresh it before trying again.")
 	}
 	if r.Changes.ResourceProfile != nil {
 		t.Spec.ResourceProfile = platformv1alpha1.ResourceProfile(*r.Changes.ResourceProfile)
@@ -191,39 +205,55 @@ func (s *Service) Update(ctx context.Context, p authz.Principal, name string, r 
 		t.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicy(*r.Changes.DeletionPolicy)
 	}
 	if err := validateIntent(intent(&t)); err != nil {
-		return api.TenantDetail{}, err
+		return api.MutationResponse{}, err
+	}
+	if s.writer != nil {
+		if key == "" {
+			return api.MutationResponse{}, problem.Validation("A valid Idempotency-Key header is required.")
+		}
+		i := intent(&t)
+		digest := desiredstate.Digest(key, desiredstate.Update, name, &i)
+		change, err := s.writer.Propose(ctx, desiredstate.Request{Operation: desiredstate.Update, TenantName: name, Intent: &i, IdempotencyDigest: digest, ExpectedRevision: r.ExpectedDesiredRevision})
+		if err != nil {
+			return api.MutationResponse{}, err
+		}
+		return api.MutationResponse{Accepted: true, Change: change}, nil
 	}
 	if err := s.client.Update(ctx, &t); err != nil {
-		return api.TenantDetail{}, err
+		return api.MutationResponse{}, err
 	}
-	return detail(&t), nil
+	d := detail(&t)
+	return directResponse("update", name, "Tenant was updated directly for development.", &d, s.now()), nil
 }
-func (s *Service) Delete(ctx context.Context, p authz.Principal, name string, r api.DeleteRequest) (api.Accepted, error) {
+func (s *Service) Delete(ctx context.Context, p authz.Principal, name string, r api.DeleteRequest, key string) (api.MutationResponse, error) {
 	var t platformv1alpha1.Tenant
 	if err := s.client.Get(ctx, client.ObjectKey{Name: name}, &t); err != nil {
-		return api.Accepted{}, err
+		return api.MutationResponse{}, err
 	}
 	if err := s.authorizer.Authorize(ctx, p, authz.TenantDeleteRequest, t.Spec.Owner.Team); err != nil {
-		return api.Accepted{}, err
+		return api.MutationResponse{}, err
 	}
 	if string(t.UID) != r.ExpectedUID || r.ExpectedUID == "" {
-		return api.Accepted{}, problem.New(409, "conflict", "The Tenant instance changed; refresh it before deletion.")
+		return api.MutationResponse{}, problem.New(409, "conflict", "The Tenant instance changed; refresh it before deletion.")
 	}
 	if r.Policy != "retain" && r.Policy != "delete" {
-		return api.Accepted{}, problem.Validation("The deletion policy is invalid.")
+		return api.MutationResponse{}, problem.Validation("The deletion policy is invalid.")
+	}
+	if s.writer != nil {
+		return s.deleteGitOps(ctx, p, &t, r, key)
 	}
 	if r.Policy != string(t.Spec.DeletionPolicy) {
 		t.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicy(r.Policy)
 		if err := s.client.Update(ctx, &t); err != nil {
-			return api.Accepted{}, err
+			return api.MutationResponse{}, err
 		}
 	}
 	if r.Policy == "delete" {
 		if err := s.authorizer.Authorize(ctx, p, authz.TenantDeleteApprove, t.Spec.Owner.Team); err != nil {
-			return api.Accepted{}, err
+			return api.MutationResponse{}, err
 		}
 		if r.ExactInstanceApproval == nil || r.ExactInstanceApproval.TenantUID != string(t.UID) || r.ExactInstanceApproval.Confirmation != t.Name {
-			return api.Accepted{}, problem.New(409, "deletion_approval_required", "Approval must match the exact Tenant UID and name.")
+			return api.MutationResponse{}, problem.New(409, "deletion_approval_required", "Approval must match the exact Tenant UID and name.")
 		}
 		base := t.DeepCopy()
 		if t.Annotations == nil {
@@ -231,24 +261,72 @@ func (s *Service) Delete(ctx context.Context, p authz.Principal, name string, r 
 		}
 		t.Annotations[approvalAnnotation] = string(t.UID)
 		if err := s.client.Patch(ctx, &t, client.MergeFrom(base)); err != nil {
-			return api.Accepted{}, err
+			return api.MutationResponse{}, err
 		}
 		if err := s.apiReader.Get(ctx, client.ObjectKey{Name: name}, &t); err != nil {
-			return api.Accepted{}, err
+			return api.MutationResponse{}, err
 		}
 		if string(t.UID) != r.ExpectedUID || t.Annotations[approvalAnnotation] != string(t.UID) {
-			return api.Accepted{}, problem.New(409, "conflict", "The Tenant changed while deletion was approved.")
+			return api.MutationResponse{}, problem.New(409, "conflict", "The Tenant changed while deletion was approved.")
 		}
 	}
 	uid := types.UID(r.ExpectedUID)
 	if err := s.client.Delete(ctx, &t, &client.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil {
-		return api.Accepted{}, err
+		return api.MutationResponse{}, err
 	}
 	msg := "Tenant removal accepted; managed infrastructure will remain."
 	if r.Policy == "delete" {
 		msg = "Exact-instance destructive cleanup was approved and accepted."
 	}
-	return api.Accepted{Accepted: true, Message: msg}, nil
+	return directResponse("delete", name, msg, nil, s.now()), nil
+}
+
+func (s *Service) deleteGitOps(ctx context.Context, p authz.Principal, t *platformv1alpha1.Tenant, r api.DeleteRequest, key string) (api.MutationResponse, error) {
+	if key == "" {
+		return api.MutationResponse{}, problem.Validation("A valid Idempotency-Key header is required.")
+	}
+	i := intent(t)
+	if string(t.Spec.DeletionPolicy) != r.Policy {
+		i.DeletionPolicy = r.Policy
+		digest := desiredstate.Digest(key, desiredstate.Update, t.Name, &i)
+		change, err := s.writer.Propose(ctx, desiredstate.Request{Operation: desiredstate.Update, TenantName: t.Name, Intent: &i, IdempotencyDigest: digest, ExpectedRevision: r.ExpectedDesiredRevision})
+		if err != nil {
+			return api.MutationResponse{}, err
+		}
+		change.Message = "Deletion policy change must merge and synchronize before removal can be proposed."
+		return api.MutationResponse{Accepted: true, Change: change}, nil
+	}
+	if r.Policy == "delete" {
+		if err := s.authorizer.Authorize(ctx, p, authz.TenantDeleteApprove, t.Spec.Owner.Team); err != nil {
+			return api.MutationResponse{}, err
+		}
+		if r.ExactInstanceApproval == nil || r.ExactInstanceApproval.TenantUID != string(t.UID) || r.ExactInstanceApproval.Confirmation != t.Name {
+			return api.MutationResponse{}, problem.New(409, "deletion_approval_required", "Approval must match the exact live Tenant UID and name.")
+		}
+		base := t.DeepCopy()
+		if t.Annotations == nil {
+			t.Annotations = map[string]string{}
+		}
+		t.Annotations[approvalAnnotation] = string(t.UID)
+		if err := s.client.Patch(ctx, t, client.MergeFrom(base)); err != nil {
+			return api.MutationResponse{}, err
+		}
+		if err := s.apiReader.Get(ctx, client.ObjectKey{Name: t.Name}, t); err != nil {
+			return api.MutationResponse{}, err
+		}
+		if string(t.UID) != r.ExpectedUID || t.Annotations[approvalAnnotation] != string(t.UID) {
+			return api.MutationResponse{}, problem.New(409, "conflict", "The Tenant changed while deletion was approved.")
+		}
+	}
+	digest := desiredstate.Digest(key, desiredstate.Delete, t.Name, &i)
+	change, err := s.writer.Propose(ctx, desiredstate.Request{Operation: desiredstate.Delete, TenantName: t.Name, Intent: &i, IdempotencyDigest: digest, ExpectedRevision: r.ExpectedDesiredRevision})
+	if err != nil {
+		return api.MutationResponse{}, err
+	}
+	return api.MutationResponse{Accepted: true, Change: change}, nil
+}
+func directResponse(operation, name, message string, t *api.TenantDetail, now time.Time) api.MutationResponse {
+	return api.MutationResponse{Accepted: true, Tenant: t, Change: api.TenantChange{ID: "direct-" + name, TenantID: name, Operation: operation, State: api.ChangeReconciled, Message: message, SubmittedAt: now}}
 }
 
 func validateIntent(i api.TenantIntent) error {

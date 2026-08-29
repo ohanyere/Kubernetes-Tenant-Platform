@@ -18,9 +18,9 @@ import (
 type TenantService interface {
 	List(context.Context, authz.Principal, ListRequest) (ListResponse, error)
 	Get(context.Context, authz.Principal, string) (TenantDetail, error)
-	Create(context.Context, authz.Principal, CreateRequest, string) (TenantDetail, error)
-	Update(context.Context, authz.Principal, string, UpdateRequest) (TenantDetail, error)
-	Delete(context.Context, authz.Principal, string, DeleteRequest) (Accepted, error)
+	Create(context.Context, authz.Principal, CreateRequest, string) (MutationResponse, error)
+	Update(context.Context, authz.Principal, string, UpdateRequest, string) (MutationResponse, error)
+	Delete(context.Context, authz.Principal, string, DeleteRequest, string) (MutationResponse, error)
 }
 type Readiness func(context.Context) error
 type Handler struct {
@@ -173,7 +173,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, e)
 		return
 	}
-	h.write(w, 201, v)
+	h.write(w, 202, v)
 }
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	var req UpdateRequest
@@ -181,12 +181,12 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, e)
 		return
 	}
-	v, e := h.tenants.Update(r.Context(), principal(r), r.PathValue("name"), req)
+	v, e := h.tenants.Update(r.Context(), principal(r), r.PathValue("name"), req, r.Header.Get("Idempotency-Key"))
 	if e != nil {
 		h.writeError(w, r, e)
 		return
 	}
-	h.write(w, 200, v)
+	h.write(w, 202, v)
 }
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	var req DeleteRequest
@@ -194,7 +194,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, e)
 		return
 	}
-	v, e := h.tenants.Delete(r.Context(), principal(r), r.PathValue("name"), req)
+	v, e := h.tenants.Delete(r.Context(), principal(r), r.PathValue("name"), req, r.Header.Get("Idempotency-Key"))
 	if e != nil {
 		h.writeError(w, r, e)
 		return

@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-api
+data:
+  AUTH_MODE: development
+  TENANT_WRITE_MODE: direct

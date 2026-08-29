@@ -13,6 +13,8 @@ import (
 	platformapi "example.invalid/kubernetes-tenant-platform/platform-api/internal/api"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/authz"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/config"
+	"example.invalid/kubernetes-tenant-platform/platform-api/internal/desiredstate"
+	githubprovider "example.invalid/kubernetes-tenant-platform/platform-api/internal/github"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/tenant"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -78,6 +80,18 @@ func main() {
 	}
 	authorizer := authz.StaticAuthorizer{}
 	service := tenant.New(kubeClient, authorizer, directReader)
+	if cfg.TenantWriteMode == "gitops" {
+		var tokens githubprovider.TokenSource = githubprovider.FileTokenSource{Path: cfg.GitHubTokenFile}
+		if cfg.AuthMode == "development" && cfg.GitHubDevelopmentToken != "" {
+			logger.Warn("Development GitHub token is enabled; use a GitHub App installation token file in production")
+			tokens = githubprovider.StaticDevelopmentToken(cfg.GitHubDevelopmentToken)
+		}
+		provider := githubprovider.New(cfg.GitHubAPIURL, cfg.GitOpsRepositoryOwner, cfg.GitOpsRepositoryName, &http.Client{Timeout: cfg.RequestTimeout}, tokens)
+		var writer desiredstate.Writer = desiredstate.NewGitOpsWriter(provider, cfg.GitOpsTenantRoot, cfg.GitOpsDefaultBranch)
+		service.WithWriter(writer)
+	} else {
+		logger.Warn("Direct Kubernetes Tenant writes are enabled for development")
+	}
 	ready := func(ctx context.Context) error {
 		_, e := discovery.Discovery().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx)
 		return e
@@ -94,7 +108,7 @@ func main() {
 			logger.Error("HTTP server shutdown failed", "error", e)
 		}
 	}()
-	logger.Info("Platform API started", "address", cfg.Address, "auth_mode", cfg.AuthMode)
+	logger.Info("Platform API started", "address", cfg.Address, "auth_mode", cfg.AuthMode, "tenant_write_mode", cfg.TenantWriteMode)
 	if err = server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("HTTP server failed", "error", err)
 		os.Exit(1)

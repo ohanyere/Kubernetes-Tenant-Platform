@@ -26,6 +26,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: platform-api
+          volumeMounts:
+            - name: github-installation-token
+              mountPath: /var/run/secrets/github
+              readOnly: true
           ports:
             - name: http
               containerPort: 8080
@@ -41,3 +45,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+      volumes:
+        - name: github-installation-token
+          secret:
+            secretName: platform-api-github-installation-token

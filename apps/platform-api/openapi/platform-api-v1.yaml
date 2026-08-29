@@ -30,20 +30,22 @@ paths:
       operationId: createTenant
       parameters: [{name: Idempotency-Key, in: header, required: true, schema: {type: string, maxLength: 128}}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateTenantRequest'}}}}
-      responses: {'201': {description: Tenant accepted}, '409': {$ref: '#/components/responses/Problem'}}
+      responses: {'202': {description: Desired-state change accepted, content: {application/json: {schema: {$ref: '#/components/schemas/TenantMutationResponse'}}}}, '409': {$ref: '#/components/responses/Problem'}}
   /tenants/{name}:
     parameters: [{name: name, in: path, required: true, schema: {type: string}}]
     get: {operationId: getTenant, responses: {'200': {description: Developer-facing Tenant detail}, '404': {$ref: '#/components/responses/Problem'}}}
     patch:
       operationId: updateTenant
+      parameters: [{name: Idempotency-Key, in: header, required: true, schema: {type: string, maxLength: 128}}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateTenantRequest'}}}}
-      responses: {'200': {description: Updated Tenant}, '409': {$ref: '#/components/responses/Problem'}}
+      responses: {'202': {description: Desired-state change accepted, content: {application/json: {schema: {$ref: '#/components/schemas/TenantMutationResponse'}}}}, '409': {$ref: '#/components/responses/Problem'}}
   /tenants/{name}/deletion-requests:
     parameters: [{name: name, in: path, required: true, schema: {type: string}}]
     post:
       operationId: requestTenantDeletion
+      parameters: [{name: Idempotency-Key, in: header, required: true, schema: {type: string, maxLength: 128}}]
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DeleteTenantRequest'}}}}
-      responses: {'202': {description: Removal accepted}, '403': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
+      responses: {'202': {description: Desired-state removal accepted, content: {application/json: {schema: {$ref: '#/components/schemas/TenantMutationResponse'}}}}, '403': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
 components:
   responses:
     Problem: {description: Stable platform error, content: {application/json: {schema: {$ref: '#/components/schemas/Problem'}}}}
@@ -72,6 +74,7 @@ components:
       required: [changes, expectedGeneration]
       properties:
         expectedGeneration: {type: integer, format: int64}
+        expectedDesiredRevision: {type: string, description: SHA of the last-read Tenant manifest}
         changes: {type: object, additionalProperties: false, properties: {resourceProfile: {$ref: '#/components/schemas/ResourceProfile'}, networkProfile: {$ref: '#/components/schemas/NetworkProfile'}, accessProfile: {$ref: '#/components/schemas/AccessProfile'}, deletionPolicy: {$ref: '#/components/schemas/DeletionPolicy'}}}
     DeleteTenantRequest:
       type: object
@@ -79,8 +82,29 @@ components:
       required: [expectedUid, policy]
       properties:
         expectedUid: {type: string}
+        expectedDesiredRevision: {type: string, description: SHA of the last-read Tenant manifest}
         policy: {$ref: '#/components/schemas/DeletionPolicy'}
         exactInstanceApproval: {type: object, required: [tenantUid, confirmation], properties: {tenantUid: {type: string}, confirmation: {type: string}}}
+    ChangeState: {type: string, enum: [proposed, awaiting-merge, merged, rejected, synchronizing, reconciled, failed]}
+    TenantChange:
+      type: object
+      required: [id, tenantId, operation, state, message, submittedAt]
+      properties:
+        id: {type: string}
+        tenantId: {type: string}
+        operation: {type: string, enum: [create, update, delete]}
+        state: {$ref: '#/components/schemas/ChangeState'}
+        message: {type: string}
+        url: {type: string, format: uri}
+        commitSha: {type: string}
+        desiredRevision: {type: string}
+        submittedAt: {type: string, format: date-time}
+    TenantMutationResponse:
+      type: object
+      required: [accepted, change]
+      properties:
+        accepted: {type: boolean}
+        change: {$ref: '#/components/schemas/TenantChange'}
     Problem:
       type: object
       required: [code, message]

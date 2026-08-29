@@ -9,14 +9,36 @@ import (
 
 type Config struct {
 	Address, AuthMode, Kubeconfig   string
+	TenantWriteMode                 string
+	GitHubAPIURL                    string
+	GitOpsRepositoryOwner           string
+	GitOpsRepositoryName            string
+	GitOpsDefaultBranch             string
+	GitOpsTenantRoot                string
+	GitHubTokenFile                 string
+	GitHubDevelopmentToken          string
 	RequestTimeout, ShutdownTimeout time.Duration
 	BodyLimit                       int64
 }
 
 func Load() (Config, error) {
-	c := Config{Address: env("PLATFORM_API_ADDRESS", ":8080"), AuthMode: env("AUTH_MODE", "deny"), Kubeconfig: os.Getenv("PLATFORM_API_KUBECONFIG"), RequestTimeout: 10 * time.Second, ShutdownTimeout: 10 * time.Second, BodyLimit: 1 << 20}
+	c := Config{Address: env("PLATFORM_API_ADDRESS", ":8080"), AuthMode: env("AUTH_MODE", "deny"), Kubeconfig: os.Getenv("PLATFORM_API_KUBECONFIG"), TenantWriteMode: os.Getenv("TENANT_WRITE_MODE"), GitHubAPIURL: env("GITHUB_API_URL", "https://api.github.com"), GitOpsRepositoryOwner: os.Getenv("GITOPS_REPOSITORY_OWNER"), GitOpsRepositoryName: os.Getenv("GITOPS_REPOSITORY_NAME"), GitOpsDefaultBranch: env("GITOPS_REPOSITORY_DEFAULT_BRANCH", "main"), GitOpsTenantRoot: env("GITOPS_TENANT_ROOT", "tenants"), GitHubTokenFile: os.Getenv("GITHUB_TOKEN_FILE"), GitHubDevelopmentToken: os.Getenv("GITHUB_DEVELOPMENT_TOKEN"), RequestTimeout: 10 * time.Second, ShutdownTimeout: 10 * time.Second, BodyLimit: 1 << 20}
 	if c.AuthMode != "development" && c.AuthMode != "deny" {
 		return c, fmt.Errorf("AUTH_MODE must be deny or development; production OIDC is not implemented")
+	}
+	if c.TenantWriteMode != "gitops" && c.TenantWriteMode != "direct" {
+		return c, fmt.Errorf("TENANT_WRITE_MODE must be explicitly set to gitops or direct")
+	}
+	if c.TenantWriteMode == "direct" && c.AuthMode != "development" {
+		return c, fmt.Errorf("TENANT_WRITE_MODE=direct requires AUTH_MODE=development")
+	}
+	if c.TenantWriteMode == "gitops" {
+		if c.GitOpsRepositoryOwner == "" || c.GitOpsRepositoryName == "" {
+			return c, fmt.Errorf("GitOps repository owner and name are required")
+		}
+		if c.GitHubTokenFile == "" && !(c.AuthMode == "development" && c.GitHubDevelopmentToken != "") {
+			return c, fmt.Errorf("GitOps mode requires GITHUB_TOKEN_FILE; development token is allowed only with development auth")
+		}
 	}
 	if raw := os.Getenv("PLATFORM_API_BODY_LIMIT"); raw != "" {
 		n, e := strconv.ParseInt(raw, 10, 64)

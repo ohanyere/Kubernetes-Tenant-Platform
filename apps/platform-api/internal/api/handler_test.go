@@ -26,15 +26,15 @@ func (s *stubTenants) List(context.Context, authz.Principal, ListRequest) (ListR
 func (s *stubTenants) Get(context.Context, authz.Principal, string) (TenantDetail, error) {
 	return TenantDetail{TenantSummary: TenantSummary{ID: "checkout-development", Name: "checkout-development"}}, nil
 }
-func (s *stubTenants) Create(_ context.Context, _ authz.Principal, r CreateRequest, _ string) (TenantDetail, error) {
+func (s *stubTenants) Create(_ context.Context, _ authz.Principal, r CreateRequest, _ string) (MutationResponse, error) {
 	s.created = r
-	return TenantDetail{TenantSummary: TenantSummary{ID: "checkout-development", Name: "checkout-development"}}, nil
+	return MutationResponse{Accepted: true}, nil
 }
-func (s *stubTenants) Update(context.Context, authz.Principal, string, UpdateRequest) (TenantDetail, error) {
-	return TenantDetail{}, nil
+func (s *stubTenants) Update(context.Context, authz.Principal, string, UpdateRequest, string) (MutationResponse, error) {
+	return MutationResponse{Accepted: true}, nil
 }
-func (s *stubTenants) Delete(context.Context, authz.Principal, string, DeleteRequest) (Accepted, error) {
-	return Accepted{Accepted: true, Message: "accepted"}, nil
+func (s *stubTenants) Delete(context.Context, authz.Principal, string, DeleteRequest, string) (MutationResponse, error) {
+	return MutationResponse{Accepted: true}, nil
 }
 func testHandler(s *stubTenants, ready Readiness) http.Handler {
 	if ready == nil {

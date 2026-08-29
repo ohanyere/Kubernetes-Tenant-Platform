@@ -5,12 +5,20 @@ import (
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/api"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/authz"
+	"example.invalid/kubernetes-tenant-platform/platform-api/internal/desiredstate"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"testing"
 )
+
+type recordingWriter struct{ requests []desiredstate.Request }
+
+func (w *recordingWriter) Propose(_ context.Context, r desiredstate.Request) (api.TenantChange, error) {
+	w.requests = append(w.requests, r)
+	return api.TenantChange{ID: "pr-1", TenantID: r.TenantName, Operation: string(r.Operation), State: api.ChangeAwaitingMerge, Message: "awaiting merge"}, nil
+}
 
 func fixture(t *testing.T, objects ...runtime.Object) (*Service, authz.Principal) {
 	t.Helper()
@@ -44,7 +52,7 @@ func TestCreateIsIdempotentAndRejectsKeyReuseForDifferentIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	two, err := s.Create(context.Background(), p, req, "request-1")
-	if err != nil || one.Name != two.Name {
+	if err != nil || one.Tenant == nil || two.Tenant == nil || one.Tenant.Name != two.Tenant.Name {
 		t.Fatalf("retry failed: %v", err)
 	}
 	req.Intent.ResourceProfile = "large"
@@ -57,12 +65,12 @@ func TestUpdateUsesExpectedGeneration(t *testing.T) {
 	var v = "large"
 	req := api.UpdateRequest{ExpectedGeneration: 1}
 	req.Changes.ResourceProfile = &v
-	if _, err := s.Update(context.Background(), p, "checkout-development", req); err == nil {
+	if _, err := s.Update(context.Background(), p, "checkout-development", req, "update-1"); err == nil {
 		t.Fatal("stale generation accepted")
 	}
 	req.ExpectedGeneration = 2
-	got, err := s.Update(context.Background(), p, "checkout-development", req)
-	if err != nil || got.ResourceProfile != "large" {
+	got, err := s.Update(context.Background(), p, "checkout-development", req, "update-1")
+	if err != nil || got.Tenant == nil || got.Tenant.ResourceProfile != "large" {
 		t.Fatalf("update failed: %#v %v", got, err)
 	}
 }
@@ -70,7 +78,7 @@ func TestRetainAndDestructiveDeleteSafety(t *testing.T) {
 	ctx := context.Background()
 	retain := sample("checkout-development", "checkout")
 	s, p := fixture(t, retain)
-	if _, err := s.Delete(ctx, p, retain.Name, api.DeleteRequest{ExpectedUID: string(retain.UID), Policy: "retain"}); err != nil {
+	if _, err := s.Delete(ctx, p, retain.Name, api.DeleteRequest{ExpectedUID: string(retain.UID), Policy: "retain"}, "delete-1"); err != nil {
 		t.Fatal(err)
 	}
 	destructive := sample("checkout-staging", "checkout")
@@ -78,14 +86,14 @@ func TestRetainAndDestructiveDeleteSafety(t *testing.T) {
 	destructive.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicyDelete
 	s, p = fixture(t, destructive)
 	req := api.DeleteRequest{ExpectedUID: string(destructive.UID), Policy: "delete"}
-	if _, err := s.Delete(ctx, p, destructive.Name, req); err == nil {
+	if _, err := s.Delete(ctx, p, destructive.Name, req, "delete-2"); err == nil {
 		t.Fatal("missing exact-instance approval accepted")
 	}
 	req.ExactInstanceApproval = &struct {
 		TenantUID    string `json:"tenantUid"`
 		Confirmation string `json:"confirmation"`
 	}{string(destructive.UID), destructive.Name}
-	if _, err := s.Delete(ctx, p, destructive.Name, req); err != nil {
+	if _, err := s.Delete(ctx, p, destructive.Name, req, "delete-2"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -99,7 +107,61 @@ func TestDeletionRequestTranslatesSelectedPolicy(t *testing.T) {
 		TenantUID    string `json:"tenantUid"`
 		Confirmation string `json:"confirmation"`
 	}{string(tenant.UID), tenant.Name}
-	if _, err := s.Delete(context.Background(), p, tenant.Name, req); err != nil {
+	if _, err := s.Delete(context.Background(), p, tenant.Name, req, "delete-3"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGitOpsUpdateProposesIntentWithoutMutatingLiveSpec(t *testing.T) {
+	tenant := sample("checkout-development", "checkout")
+	s, p := fixture(t, tenant)
+	w := &recordingWriter{}
+	s.WithWriter(w)
+	large := "large"
+	req := api.UpdateRequest{ExpectedGeneration: tenant.Generation, ExpectedDesiredRevision: "manifest-sha"}
+	req.Changes.ResourceProfile = &large
+	result, err := s.Update(context.Background(), p, tenant.Name, req, "update-key")
+	if err != nil || result.Change.State != api.ChangeAwaitingMerge || len(w.requests) != 1 {
+		t.Fatalf("result=%#v requests=%#v err=%v", result, w.requests, err)
+	}
+	if w.requests[0].ExpectedRevision != "manifest-sha" || w.requests[0].Intent.ResourceProfile != "large" {
+		t.Fatalf("proposal=%#v", w.requests[0])
+	}
+	got, err := s.Get(context.Background(), p, tenant.Name)
+	if err != nil || got.ResourceProfile != "small" {
+		t.Fatalf("GitOps update mutated live spec: %#v %v", got, err)
+	}
+}
+
+func TestGitOpsRetainDeleteOnlyProposesManifestRemoval(t *testing.T) {
+	tenant := sample("checkout-development", "checkout")
+	s, p := fixture(t, tenant)
+	w := &recordingWriter{}
+	s.WithWriter(w)
+	_, err := s.Delete(context.Background(), p, tenant.Name, api.DeleteRequest{ExpectedUID: string(tenant.UID), ExpectedDesiredRevision: "sha", Policy: "retain"}, "delete-key")
+	if err != nil || len(w.requests) != 1 || w.requests[0].Operation != desiredstate.Delete || w.requests[0].ExpectedRevision != "sha" {
+		t.Fatalf("requests=%#v err=%v", w.requests, err)
+	}
+	if _, err = s.Get(context.Background(), p, tenant.Name); err != nil {
+		t.Fatalf("GitOps removal directly deleted live Tenant: %v", err)
+	}
+}
+
+func TestGitOpsDestructiveDeleteRequiresPolicyConvergenceBeforeApproval(t *testing.T) {
+	tenant := sample("checkout-development", "checkout")
+	s, p := fixture(t, tenant)
+	w := &recordingWriter{}
+	s.WithWriter(w)
+	approval := &struct {
+		TenantUID    string `json:"tenantUid"`
+		Confirmation string `json:"confirmation"`
+	}{TenantUID: string(tenant.UID), Confirmation: tenant.Name}
+	result, err := s.Delete(context.Background(), p, tenant.Name, api.DeleteRequest{ExpectedUID: string(tenant.UID), Policy: "delete", ExactInstanceApproval: approval}, "delete-key")
+	if err != nil || len(w.requests) != 1 || w.requests[0].Operation != desiredstate.Update || result.Change.Operation != "update" {
+		t.Fatalf("unsafe sequence result=%#v requests=%#v err=%v", result, w.requests, err)
+	}
+	got, err := s.Get(context.Background(), p, tenant.Name)
+	if err != nil || got.DeletionPolicy != "retain" {
+		t.Fatalf("policy was directly mutated: %#v %v", got, err)
 	}
 }

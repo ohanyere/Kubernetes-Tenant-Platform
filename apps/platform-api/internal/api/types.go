@@ -68,12 +68,14 @@ type UpdateRequest struct {
 		AccessProfile   *string `json:"accessProfile,omitempty"`
 		DeletionPolicy  *string `json:"deletionPolicy,omitempty"`
 	} `json:"changes"`
-	ExpectedGeneration int64 `json:"expectedGeneration"`
+	ExpectedGeneration      int64  `json:"expectedGeneration"`
+	ExpectedDesiredRevision string `json:"expectedDesiredRevision"`
 }
 type DeleteRequest struct {
-	ExpectedUID           string `json:"expectedUid"`
-	Policy                string `json:"policy"`
-	ExactInstanceApproval *struct {
+	ExpectedUID             string `json:"expectedUid"`
+	ExpectedDesiredRevision string `json:"expectedDesiredRevision"`
+	Policy                  string `json:"policy"`
+	ExactInstanceApproval   *struct {
 		TenantUID    string `json:"tenantUid"`
 		Confirmation string `json:"confirmation"`
 	} `json:"exactInstanceApproval,omitempty"`
