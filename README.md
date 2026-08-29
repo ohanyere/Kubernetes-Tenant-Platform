@@ -15,8 +15,9 @@ central policy and an idempotent operator implement those details consistently.
 The mature request path is:
 
 ```text
-Developer -> Next.js portal -> Go Platform API -> Tenant custom resource
-          -> HA Go operator -> Kubernetes resources
+Developer -> Next.js portal -> Go Platform API -> Git change / Pull Request
+          -> Argo CD -> Tenant custom resource -> HA Go operator
+          -> Kubernetes resources
 ```
 
 The HA operator, Tenant API, Platform API, and developer portal exist today. See
@@ -43,7 +44,7 @@ conditions.
 operator/            Kubernetes-native Go control plane
 apps/platform-api/   Developer-facing Go API
 apps/web/            Next.js portal with HTTP and test mock adapters
-gitops/              Future Tenant desired-state declarations
+gitops/              Argo CD, governance, and Tenant repository contract
 platform/            Future central profiles and integrations
 docs/                Architecture, ADR, product, and roadmap records
 scripts/validation/  Deterministic repository checks
@@ -54,24 +55,27 @@ tests/               Future cross-component and acceptance tests
 
 | Capability | Status |
 | --- | --- |
-| Stages 0–13 | **COMPLETE** |
+| Stages 0–14 | **COMPLETE** |
 | Tenant API | **IMPLEMENTED** |
 | Tenant controller | **IMPLEMENTED** |
 | Developer portal | **IMPLEMENTED** |
 | Platform API | **IMPLEMENTED** |
 | Operator HA | **IMPLEMENTED (STATIC VALIDATION)** |
+| Tenant GitOps | **IMPLEMENTED (OFFLINE VALIDATION)** |
 
-Stages 1–13 implement the cluster-scoped Tenant API; reconciliation of its
+Stages 1–14 implement the cluster-scoped Tenant API; reconciliation of its
 Namespace, capacity, group access, and network isolation; status and guarded
 deletion; admission and security hardening; controller observability; the
 developer portal and Platform API; and Lease-serialized three-replica manager
-deployment. GitOps and live HA validation remain future work. See the
+deployment; and the GitHub/Argo CD GitOps desired-state path. Live GitHub, Argo
+CD, and HA validation remain future work. See the
 [Tenant API reference](docs/architecture/tenant-api.md) and
 [developer portal architecture](docs/architecture/developer-portal.md).
 
 ## Roadmap
 
-Work proceeds in deliberately separated stages. Stage 14 is GitOps integration.
+Work proceeds in deliberately separated stages. Stage 14 GitOps integration is
+complete; no later stage has started.
 See [the roadmap](docs/roadmap.md).
 
 ## Local prerequisites
