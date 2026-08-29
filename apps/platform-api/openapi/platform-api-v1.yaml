@@ -1,0 +1,91 @@
+openapi: 3.1.0
+info: {title: Kubernetes Tenant Platform API, version: 1.0.0}
+servers: [{url: /api/v1}]
+paths:
+  /viewer:
+    get: {operationId: getViewer, responses: {'200': {description: Viewer capabilities}}}
+  /profiles:
+    get: {operationId: getProfiles, responses: {'200': {description: Profile catalog}}}
+  /activity:
+    get: {operationId: listActivity, description: Returns capability-unavailable until Stage 17., responses: {'200': {description: Limited activity capability}}}
+  /platform-health:
+    get: {operationId: getPlatformHealth, description: Provider boundary; unavailable without a configured provider., responses: {'503': {$ref: '#/components/responses/Problem'}}}
+  /tenants:
+    get:
+      operationId: listTenants
+      parameters:
+        - {name: search, in: query, schema: {type: string}}
+        - {name: team, in: query, schema: {type: string}}
+        - {name: environment, in: query, schema: {$ref: '#/components/schemas/Environment'}}
+        - {name: phase, in: query, schema: {type: array, items: {$ref: '#/components/schemas/Phase'}}}
+        - {name: resourceProfile, in: query, schema: {type: array, items: {$ref: '#/components/schemas/ResourceProfile'}}}
+        - {name: networkProfile, in: query, schema: {type: array, items: {$ref: '#/components/schemas/NetworkProfile'}}}
+        - {name: accessProfile, in: query, schema: {type: array, items: {$ref: '#/components/schemas/AccessProfile'}}}
+        - {name: cursor, in: query, description: Opaque versioned cursor., schema: {type: string}}
+        - {name: pageSize, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
+        - {name: sortField, in: query, schema: {enum: [name, team, environment, phase, updatedAt]}}
+        - {name: sortDirection, in: query, schema: {enum: [asc, desc]}}
+      responses: {'200': {description: Paged Tenant inventory}, '400': {$ref: '#/components/responses/Problem'}}
+    post:
+      operationId: createTenant
+      parameters: [{name: Idempotency-Key, in: header, required: true, schema: {type: string, maxLength: 128}}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateTenantRequest'}}}}
+      responses: {'201': {description: Tenant accepted}, '409': {$ref: '#/components/responses/Problem'}}
+  /tenants/{name}:
+    parameters: [{name: name, in: path, required: true, schema: {type: string}}]
+    get: {operationId: getTenant, responses: {'200': {description: Developer-facing Tenant detail}, '404': {$ref: '#/components/responses/Problem'}}}
+    patch:
+      operationId: updateTenant
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateTenantRequest'}}}}
+      responses: {'200': {description: Updated Tenant}, '409': {$ref: '#/components/responses/Problem'}}
+  /tenants/{name}/deletion-requests:
+    parameters: [{name: name, in: path, required: true, schema: {type: string}}]
+    post:
+      operationId: requestTenantDeletion
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DeleteTenantRequest'}}}}
+      responses: {'202': {description: Removal accepted}, '403': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
+components:
+  responses:
+    Problem: {description: Stable platform error, content: {application/json: {schema: {$ref: '#/components/schemas/Problem'}}}}
+  schemas:
+    Environment: {type: string, enum: [development, staging, production]}
+    ResourceProfile: {type: string, enum: [small, medium, large]}
+    NetworkProfile: {type: string, enum: [restricted, internal, public-api]}
+    AccessProfile: {type: string, enum: [read-only, standard, elevated-operations]}
+    DeletionPolicy: {type: string, enum: [retain, delete]}
+    Phase: {type: string, enum: [Pending, Provisioning, Ready, Degraded, Terminating]}
+    TenantIntent:
+      type: object
+      additionalProperties: false
+      required: [team, environment, resourceProfile, networkProfile, accessProfile, deletionPolicy]
+      properties:
+        team: {type: string}
+        environment: {$ref: '#/components/schemas/Environment'}
+        resourceProfile: {$ref: '#/components/schemas/ResourceProfile'}
+        networkProfile: {$ref: '#/components/schemas/NetworkProfile'}
+        accessProfile: {$ref: '#/components/schemas/AccessProfile'}
+        deletionPolicy: {$ref: '#/components/schemas/DeletionPolicy'}
+    CreateTenantRequest: {type: object, additionalProperties: false, required: [intent], properties: {intent: {$ref: '#/components/schemas/TenantIntent'}}}
+    UpdateTenantRequest:
+      type: object
+      additionalProperties: false
+      required: [changes, expectedGeneration]
+      properties:
+        expectedGeneration: {type: integer, format: int64}
+        changes: {type: object, additionalProperties: false, properties: {resourceProfile: {$ref: '#/components/schemas/ResourceProfile'}, networkProfile: {$ref: '#/components/schemas/NetworkProfile'}, accessProfile: {$ref: '#/components/schemas/AccessProfile'}, deletionPolicy: {$ref: '#/components/schemas/DeletionPolicy'}}}
+    DeleteTenantRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedUid, policy]
+      properties:
+        expectedUid: {type: string}
+        policy: {$ref: '#/components/schemas/DeletionPolicy'}
+        exactInstanceApproval: {type: object, required: [tenantUid, confirmation], properties: {tenantUid: {type: string}, confirmation: {type: string}}}
+    Problem:
+      type: object
+      required: [code, message]
+      properties:
+        code: {enum: [validation_error, not_found, conflict, ownership_conflict, forbidden, deletion_approval_required, deletion_blocked, dependency_unavailable, internal_error]}
+        message: {type: string}
+        requestId: {type: string}
+        fieldErrors: {type: array, items: {type: object, required: [field, message], properties: {field: {type: string}, message: {type: string}}}}

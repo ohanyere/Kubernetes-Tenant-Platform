@@ -19,6 +19,8 @@ jobs:
           cache-dependency-path: operator/go.sum
       - name: Validate repository structure
         run: make validate
+      - name: Verify Platform API module and portal contract
+        run: make platform-api-check
       - name: Verify modules
         run: go mod verify
         working-directory: operator
