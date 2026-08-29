@@ -82,6 +82,35 @@ type Accepted struct {
 	Accepted bool   `json:"accepted"`
 	Message  string `json:"message"`
 }
+type ChangeState string
+
+const (
+	ChangeProposed      ChangeState = "proposed"
+	ChangeAwaitingMerge ChangeState = "awaiting-merge"
+	ChangeMerged        ChangeState = "merged"
+	ChangeRejected      ChangeState = "rejected"
+	ChangeSynchronizing ChangeState = "synchronizing"
+	ChangeReconciled    ChangeState = "reconciled"
+	ChangeFailed        ChangeState = "failed"
+)
+
+type TenantChange struct {
+	ID              string      `json:"id"`
+	TenantID        string      `json:"tenantId"`
+	Operation       string      `json:"operation"`
+	State           ChangeState `json:"state"`
+	Message         string      `json:"message"`
+	URL             string      `json:"url,omitempty"`
+	CommitSHA       string      `json:"commitSha,omitempty"`
+	DesiredRevision string      `json:"desiredRevision,omitempty"`
+	SubmittedAt     time.Time   `json:"submittedAt"`
+}
+
+type MutationResponse struct {
+	Accepted bool          `json:"accepted"`
+	Change   TenantChange  `json:"change"`
+	Tenant   *TenantDetail `json:"tenant,omitempty"`
+}
 type ProfileDefinition struct {
 	ID             string `json:"id"`
 	Title          string `json:"title"`
