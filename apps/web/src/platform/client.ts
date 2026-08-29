@@ -1,5 +1,6 @@
 import type {
   ActivityRecord,
+  ActivityRequest,
   CreateTenantRequest,
   DeleteTenantRequest,
   ListTenantsRequest,
@@ -18,11 +19,9 @@ export interface PlatformClient {
   createTenant(request: CreateTenantRequest): Promise<TenantMutationResponse>;
   updateTenant(request: UpdateTenantRequest): Promise<TenantMutationResponse>;
   deleteTenant(request: DeleteTenantRequest): Promise<TenantMutationResponse>;
-  listActivity(request: {
-    tenantId?: string;
-    cursor?: string;
-    pageSize: number;
-  }): Promise<{ items: ActivityRecord[]; nextCursor?: string }>;
+  listActivity(
+    request: ActivityRequest,
+  ): Promise<{ items: ActivityRecord[]; nextCursor?: string }>;
   getProfiles(): Promise<ProfileCatalog>;
   getPlatformHealth(): Promise<PlatformHealth>;
 }

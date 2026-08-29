@@ -1,5 +1,6 @@
 import type {
   ActivityRecord,
+  ActivityRequest,
   CreateTenantRequest,
   DeleteTenantRequest,
   ListTenantsRequest,
@@ -109,13 +110,15 @@ export class HttpPlatformClient implements PlatformClient {
       },
     );
   }
-  listActivity(request: {
-    tenantId?: string;
-    cursor?: string;
-    pageSize: number;
-  }) {
+  listActivity(request: ActivityRequest) {
     const q = new URLSearchParams({ pageSize: String(request.pageSize) });
     if (request.tenantId) q.set("tenantId", request.tenantId);
+    if (request.team) q.set("team", request.team);
+    if (request.environment) q.set("environment", request.environment);
+    if (request.category) q.set("category", request.category);
+    if (request.eventType) q.set("eventType", request.eventType);
+    if (request.from) q.set("from", request.from);
+    if (request.to) q.set("to", request.to);
     if (request.cursor) q.set("cursor", request.cursor);
     return this.request<{ items: ActivityRecord[]; nextCursor?: string }>(
       `/activity?${q}`,

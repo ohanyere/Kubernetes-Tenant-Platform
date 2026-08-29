@@ -98,27 +98,32 @@ export interface ListTenantsResponse {
   };
   facets: { teams: string[]; environments: string[] };
 }
-export type ActivityType =
-  | "requested"
-  | "capability-ready"
-  | "ready"
-  | "profile-changed"
-  | "ownership-conflict"
-  | "deletion-approval-required"
-  | "deletion-started"
-  | "resources-retained"
-  | "deletion-completed"
-  | "deletion-blocked";
 export interface ActivityRecord {
   id: string;
   tenantId: string;
   tenantName: string;
-  type: ActivityType;
+  category: "audit" | "gitops" | "lifecycle";
+  eventType: string;
   summary: string;
   detail: string;
   occurredAt: string;
   actor?: string;
-  source: "mock" | "platform-api";
+  actorId?: string;
+  requestId?: string;
+  operationId?: string;
+  gitopsChangeReference?: string;
+  source: string;
+}
+export interface ActivityRequest {
+  tenantId?: string;
+  team?: string;
+  environment?: string;
+  category?: ActivityRecord["category"];
+  eventType?: string;
+  from?: string;
+  to?: string;
+  cursor?: string;
+  pageSize: number;
 }
 export interface PlatformHealth {
   status: "Healthy" | "Impaired";
@@ -128,6 +133,7 @@ export interface PlatformHealth {
   mutationsLastHour: number;
   queueDepth: number;
   controllerAvailable: boolean;
+  eventStoreAvailable: boolean;
   updatedAt: string;
 }
 export type UserRole = "developer" | "team-lead" | "platform-admin";
@@ -139,6 +145,7 @@ export interface ViewerCapabilities {
   canEditTenant: boolean;
   canDeleteTenant: boolean;
   canViewAdvanced: boolean;
+  canViewAudit: boolean;
   canViewPlatformHealth: boolean;
 }
 export interface CreateTenantRequest {

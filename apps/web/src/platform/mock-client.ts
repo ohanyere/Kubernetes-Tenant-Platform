@@ -21,6 +21,7 @@ export class MockPlatformClient implements PlatformClient {
       canEditTenant: true,
       canDeleteTenant: true,
       canViewAdvanced: true,
+      canViewAudit: true,
       canViewPlatformHealth: true,
     };
   }
@@ -194,6 +195,7 @@ export class MockPlatformClient implements PlatformClient {
       mutationsLastHour: 38,
       queueDepth: 3,
       controllerAvailable: true,
+      eventStoreAvailable: true,
       updatedAt: "2026-08-28T14:00:00.000Z",
     };
   }

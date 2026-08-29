@@ -135,7 +135,7 @@ function EditDialog({
             Close
           </button>
           <button className="button primary" onClick={save}>
-          Submit change
+            Submit change
           </button>
         </div>
       </section>

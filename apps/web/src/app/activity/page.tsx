@@ -1,3 +1,24 @@
 import { ActivityList } from "@/components/activity-list";
 import { platformClient } from "@/platform/http-client";
-export default async function ActivityPage(){const activity=await platformClient.listActivity({pageSize:50});return <><div className="page-head"><div><h1>Activity</h1><p className="muted">Tenant lifecycle events shaped for the future audit and events backend.</p></div></div><div className="notice" style={{marginBottom:16}}>Durable activity is not available yet. Stage 17 will provide the real event source through this Platform API boundary.</div><section className="card"><ActivityList items={activity.items}/></section></>}
+export default async function ActivityPage() {
+  const activity = await platformClient.listActivity({ pageSize: 50 });
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Activity</h1>
+          <p className="muted">
+            Durable Tenant requests, GitOps changes, and lifecycle transitions.
+          </p>
+        </div>
+      </div>
+      <section className="card">
+        {activity.items.length ? (
+          <ActivityList items={activity.items} />
+        ) : (
+          <p className="muted">No durable activity matches this view.</p>
+        )}
+      </section>
+    </>
+  );
+}
