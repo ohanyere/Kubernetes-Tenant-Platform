@@ -92,3 +92,14 @@ Kubernetes API. No kubeconfig or Secret is committed.
 Activity truthfully reports that durable history is unavailable until Stage
 17. Platform health exposes a provider boundary and an unavailable response;
 the browser never queries Prometheus. Multi-cluster placement is not modeled.
+# Stage 14 production mutation boundary
+
+Production starts only with `TENANT_WRITE_MODE=gitops`, a configured separate
+repository, and a server-side token file. Create/update/spec-policy operations
+produce deterministic GitHub Pull Requests and return `202`; there is no fallback
+to direct Kubernetes mutation. `TENANT_WRITE_MODE=direct` requires development
+authentication and the separate broader-RBAC overlay.
+
+Observed list/detail state remains cache-backed Kubernetes truth. Production RBAC
+is Tenant get/list/watch plus patch solely for exact-UID destructive approval.
+See [GitOps architecture](gitops.md).

@@ -31,3 +31,9 @@ Current request fields exactly mirror `Tenant.spec`: `owner.team`, `environment`
 Normal operation uses `HttpPlatformClient`. Server rendering calls the configured `PLATFORM_API_URL`; browser mutations use the same-origin `/api/platform` Next.js proxy, which forwards only safe headers and keeps backend configuration and development identity server-side. `MockPlatformClient` remains for deterministic tests and examples only. Fetches have cancellation and a ten-second timeout; mutations are not automatically retried, while create supplies an explicit idempotency key.
 
 OIDC, durable activity/audit data, live Prometheus-backed health, CSRF controls for a future cookie session, and multi-cluster placement remain future work. Routes use stable Tenant identity rather than embedding a cluster. Source validation proves the browser contains no Kubernetes, Prometheus, or cloud client, and the API manifests contain no browser-visible credentials.
+# GitOps interaction
+
+The portal presents requests as awaiting approval, merged/synchronizing, or
+rejected instead of implying synchronous creation. Advanced responses may link
+to the PR or commit, but React still calls only `PlatformClient` through the
+same-origin proxy. Browser code has no GitHub, Argo CD, or Kubernetes client.

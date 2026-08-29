@@ -83,3 +83,9 @@ Stage 13 runs three manager processes behind one Lease. Controller-runtime start
 this controller only on the elected manager; followers continue serving the
 webhook and process endpoints. Leader transitions reuse this unchanged,
 idempotent reconciliation contract. See [Operator high availability](operator-high-availability.md).
+# GitOps boundary
+
+The controller is intentionally unaware of GitHub, Pull Requests, repository
+paths, and Argo CD. It consumes Tenant CRs and remains the sole owner of generated
+Namespace, capacity, access, security, and network objects. Git and Argo own only
+delivery of Tenant.spec; Kubernetes status remains controller/runtime output.

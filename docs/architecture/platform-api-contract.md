@@ -46,3 +46,10 @@ codes are `validation_error`, `not_found`, `conflict`, `ownership_conflict`,
 `dependency_unavailable`, and `internal_error`; only codes reached by current
 behavior are emitted. Kubernetes messages, stack traces, credentials, and raw
 objects are never returned.
+# Asynchronous GitOps mutations
+
+Create, update, and deletion requests return `202 Accepted` with a
+`TenantMutationResponse`. Its change state is proposed, awaiting-merge, merged,
+rejected, synchronizing, reconciled, or failed. Update and delete accept
+`expectedDesiredRevision` for Git SHA concurrency and all mutations require an
+`Idempotency-Key`. A PR merge is not runtime readiness; GET remains authoritative.
