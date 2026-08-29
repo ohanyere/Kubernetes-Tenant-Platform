@@ -103,3 +103,11 @@ authentication and the separate broader-RBAC overlay.
 Observed list/detail state remains cache-backed Kubernetes truth. Production RBAC
 is Tenant get/list/watch plus patch solely for exact-UID destructive approval.
 See [GitOps architecture](gitops.md).
+
+# Stage 17 durable history boundary
+
+Production mutations require an EventStore audit append before side effects.
+PostgreSQL failure blocks mutation while read-only API availability remains tied
+to Kubernetes readiness. Activity uses an application service over EventStore;
+SQL is confined to the adapter. The synchronized Tenant cache also feeds an
+independent bounded lifecycle observer. See [audit and events](audit-and-events.md).

@@ -37,3 +37,10 @@ The portal presents requests as awaiting approval, merged/synchronizing, or
 rejected instead of implying synchronous creation. Advanced responses may link
 to the PR or commit, but React still calls only `PlatformClient` through the
 same-origin proxy. Browser code has no GitHub, Argo CD, or Kubernetes client.
+
+# Durable Activity
+
+Activity and Tenant recent activity now use the real EventStore-backed
+PlatformClient endpoint. Human summaries replace raw JSON. Empty and unavailable
+states remain product-safe, while authorized advanced detail may show event,
+request, operation, and GitOps references. The browser never accesses PostgreSQL.

@@ -53,3 +53,11 @@ Create, update, and deletion requests return `202 Accepted` with a
 rejected, synchronizing, reconciled, or failed. Update and delete accept
 `expectedDesiredRevision` for Git SHA concurrency and all mutations require an
 `Idempotency-Key`. A PR merge is not runtime readiness; GET remains authoritative.
+
+# Durable Activity contract
+
+`GET /api/v1/activity` supports Tenant, team, environment, category, event type,
+RFC3339 time, page-size, and opaque cursor filters. Pages are sequence-keyset
+ordered and bounded at 100. `activity:read` grants scoped presentation;
+`audit:read` additionally reveals safe actor/request/operation correlation.
+Database errors use the existing `dependency_unavailable` envelope.

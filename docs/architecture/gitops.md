@@ -47,3 +47,7 @@ authorize a replacement.
 
 Validation is offline. No live GitHub repository, branch protection, GitHub App
 exchange, Argo sync, prune, or self-heal is claimed for Stage 14.
+
+Stage 17 records proposed, awaiting, merged, rejected, and failed GitOps
+transitions in PostgreSQL. That history neither replaces Git desired state nor
+claims Argo-specific transitions that were not directly observed.

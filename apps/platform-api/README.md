@@ -17,3 +17,15 @@ ServiceAccount identity and never fall back to a local kubeconfig.
 
 Run `make platform-api-check` from the repository root. The public contract is
 `openapi/platform-api-v1.yaml`; the deployment is a Kustomize base in `config`.
+# Durable events
+
+Production additionally requires `EVENT_STORE_MODE=postgres` and an
+`EVENT_DATABASE_URL`. Apply the versioned schema explicitly:
+
+```sh
+EVENT_DATABASE_URL='postgres://...' /platform-api-migrate
+```
+
+For local deterministic development only, use `AUTH_MODE=development`,
+`TENANT_WRITE_MODE=direct`, and `EVENT_STORE_MODE=memory`. No database DSN is
+exposed to the portal or stored in the ConfigMap.

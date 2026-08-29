@@ -14,3 +14,4 @@ by a later ADR; history is not rewritten.
 | [0006](0006-use-built-in-pod-security-admission.md) | Built-in Pod Security Admission before a third-party engine |
 | [0007](0007-lease-leader-election.md) | Lease-based controller-manager leader election |
 | [0008](0008-git-tenant-source-of-truth.md) | Git as the source of truth for Tenant specification |
+| [0009](0009-durable-events-outside-tenant.md) | Durable audit and lifecycle events outside the Tenant CRD |
