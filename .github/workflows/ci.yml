@@ -51,6 +51,8 @@ jobs:
         run: make multi-tenancy-security-check
       - name: Validate bounded operator observability
         run: make operator-observability-check
+      - name: Validate operator leader election and HA topology
+        run: make operator-ha-check
       - name: Verify generated API artifacts
         run: |
           make generate
