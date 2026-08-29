@@ -151,7 +151,7 @@ components:
       type: object
       required: [code, message]
       properties:
-        code: {enum: [validation_error, not_found, conflict, ownership_conflict, forbidden, deletion_approval_required, deletion_blocked, dependency_unavailable, internal_error]}
+        code: {enum: [validation_error, invalid_cursor, not_found, conflict, ownership_conflict, forbidden, deletion_approval_required, deletion_blocked, dependency_unavailable, internal_error]}
         message: {type: string}
         requestId: {type: string}
         fieldErrors: {type: array, items: {type: object, required: [field, message], properties: {field: {type: string}, message: {type: string}}}}
