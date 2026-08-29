@@ -21,7 +21,12 @@ spec:
     matchLabels:
       control-plane: controller-manager
       app.kubernetes.io/name: operator
-  replicas: 1
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
   template:
     metadata:
       annotations:
@@ -30,6 +35,24 @@ spec:
         control-plane: controller-manager
         app.kubernetes.io/name: operator
     spec:
+
+      # Soft topology constraints improve node and zone diversity without making
+      # the default manifest unschedulable on a single-node development cluster.
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            control-plane: controller-manager
+            app.kubernetes.io/name: operator
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            control-plane: controller-manager
+            app.kubernetes.io/name: operator
       # TODO(user): Uncomment the following code to configure the nodeAffinity expression
       # according to the platforms which are supported by your solution.
       # It is considered best practice to support multiple architectures. You can
@@ -96,4 +119,5 @@ spec:
         volumeMounts: []
       volumes: []
       serviceAccountName: controller-manager
-      terminationGracePeriodSeconds: 10
+      # controller-runtime's default graceful shutdown period is 30 seconds.
+      terminationGracePeriodSeconds: 40
