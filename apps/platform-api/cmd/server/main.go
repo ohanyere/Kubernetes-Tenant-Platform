@@ -8,12 +8,15 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
+	"example.invalid/kubernetes-tenant-platform/platform-api/internal/activity"
 	platformapi "example.invalid/kubernetes-tenant-platform/platform-api/internal/api"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/authz"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/config"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/desiredstate"
+	"example.invalid/kubernetes-tenant-platform/platform-api/internal/events"
 	githubprovider "example.invalid/kubernetes-tenant-platform/platform-api/internal/github"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/tenant"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -48,6 +51,29 @@ func main() {
 	}
 	cacheCtx, cancelCache := context.WithCancel(context.Background())
 	defer cancelCache()
+	var eventStore events.Store
+	if cfg.EventStoreMode == "postgres" {
+		eventStore, err = events.OpenPostgres(cacheCtx, cfg.EventDatabaseURL, cfg.EventDatabaseMaxOpen, cfg.EventDatabaseMaxIdle, cfg.EventDatabaseLifetime, cfg.EventQueryTimeout)
+		if err != nil {
+			logger.Error("Durable event store initialization failed")
+			os.Exit(1)
+		}
+	} else {
+		logger.Warn("In-memory event storage is enabled; durable audit is unavailable after restart")
+		eventStore = events.NewMemoryStore()
+	}
+	defer eventStore.Close()
+	observer := events.NewObserver(eventStore, logger, 256)
+	informer, err := readCache.GetInformer(cacheCtx, &platformv1alpha1.Tenant{})
+	if err != nil {
+		logger.Error("Tenant lifecycle informer creation failed", "error", err)
+		os.Exit(1)
+	}
+	if _, err = informer.AddEventHandler(observer.Handler()); err != nil {
+		logger.Error("Tenant lifecycle observer registration failed", "error", err)
+		os.Exit(1)
+	}
+	go observer.Run(cacheCtx)
 	go func() {
 		if e := readCache.Start(cacheCtx); e != nil {
 			logger.Error("Kubernetes cache failed", "error", e)
@@ -79,7 +105,7 @@ func main() {
 		authenticator = authz.DevelopmentAuthenticator{}
 	}
 	authorizer := authz.StaticAuthorizer{}
-	service := tenant.New(kubeClient, authorizer, directReader)
+	service := tenant.New(kubeClient, authorizer, directReader).WithEventStore(eventStore)
 	if cfg.TenantWriteMode == "gitops" {
 		var tokens githubprovider.TokenSource = githubprovider.FileTokenSource{Path: cfg.GitHubTokenFile}
 		if cfg.AuthMode == "development" && cfg.GitHubDevelopmentToken != "" {
@@ -89,6 +115,7 @@ func main() {
 		provider := githubprovider.New(cfg.GitHubAPIURL, cfg.GitOpsRepositoryOwner, cfg.GitOpsRepositoryName, &http.Client{Timeout: cfg.RequestTimeout}, tokens)
 		var writer desiredstate.Writer = desiredstate.NewGitOpsWriter(provider, cfg.GitOpsTenantRoot, cfg.GitOpsDefaultBranch)
 		service.WithWriter(writer)
+		go events.NewChangeObserver(eventStore, provider, logger, 30*time.Second, 50).Run(cacheCtx)
 	} else {
 		logger.Warn("Direct Kubernetes Tenant writes are enabled for development")
 	}
@@ -96,7 +123,8 @@ func main() {
 		_, e := discovery.Discovery().RESTClient().Get().AbsPath("/readyz").DoRaw(ctx)
 		return e
 	}
-	handler := platformapi.NewHandler(service, authenticator, authorizer, ready, cfg.BodyLimit, cfg.RequestTimeout, logger)
+	activityService := activity.New(eventStore, authorizer)
+	handler := platformapi.NewHandler(service, activityService, authenticator, authorizer, ready, cfg.BodyLimit, cfg.RequestTimeout, logger)
 	server := &http.Server{Addr: cfg.Address, Handler: handler, ReadHeaderTimeout: 5e9, ReadTimeout: 15e9, WriteTimeout: 15e9, IdleTimeout: 60e9}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -108,7 +136,7 @@ func main() {
 			logger.Error("HTTP server shutdown failed", "error", e)
 		}
 	}()
-	logger.Info("Platform API started", "address", cfg.Address, "auth_mode", cfg.AuthMode, "tenant_write_mode", cfg.TenantWriteMode)
+	logger.Info("Platform API started", "address", cfg.Address, "auth_mode", cfg.AuthMode, "tenant_write_mode", cfg.TenantWriteMode, "event_store_mode", cfg.EventStoreMode)
 	if err = server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("HTTP server failed", "error", err)
 		os.Exit(1)

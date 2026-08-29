@@ -2,13 +2,16 @@ package tenant
 
 import (
 	"context"
+	"errors"
 	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/api"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/authz"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/desiredstate"
+	"example.invalid/kubernetes-tenant-platform/platform-api/internal/events"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"testing"
 )
@@ -20,6 +23,19 @@ func (w *recordingWriter) Propose(_ context.Context, r desiredstate.Request) (ap
 	return api.TenantChange{ID: "pr-1", TenantID: r.TenantName, Operation: string(r.Operation), State: api.ChangeAwaitingMerge, Message: "awaiting merge"}, nil
 }
 
+type flakyStore struct {
+	*events.MemoryStore
+	calls, failAt int
+}
+
+func (s *flakyStore) Append(ctx context.Context, e events.Event) (events.Event, error) {
+	s.calls++
+	if s.calls == s.failAt {
+		return events.Event{}, errors.New("database unavailable")
+	}
+	return s.MemoryStore.Append(ctx, e)
+}
+
 func fixture(t *testing.T, objects ...runtime.Object) (*Service, authz.Principal) {
 	t.Helper()
 	scheme := runtime.NewScheme()
@@ -28,7 +44,7 @@ func fixture(t *testing.T, objects ...runtime.Object) (*Service, authz.Principal
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objects...).Build()
 	p := authz.Principal{ID: "admin", Role: "platform-admin", Teams: []string{"checkout"}, Actions: map[authz.Action]bool{authz.TenantList: true, authz.TenantRead: true, authz.TenantCreate: true, authz.TenantUpdate: true, authz.TenantDeleteRequest: true, authz.TenantDeleteApprove: true}}
-	return New(c, authz.StaticAuthorizer{}), p
+	return New(c, authz.StaticAuthorizer{}).WithEventStore(events.NewMemoryStore()), p
 }
 func sample(name, team string) *platformv1alpha1.Tenant {
 	return &platformv1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name), Generation: 2, CreationTimestamp: metav1.Now()}, Spec: platformv1alpha1.TenantSpec{Owner: platformv1alpha1.TenantOwner{Team: team}, Environment: platformv1alpha1.TenantEnvironmentDevelopment, ResourceProfile: platformv1alpha1.ResourceProfileSmall, NetworkProfile: platformv1alpha1.NetworkProfileRestricted, AccessProfile: platformv1alpha1.AccessProfileStandard, DeletionPolicy: platformv1alpha1.TenantDeletionPolicyRetain}, Status: platformv1alpha1.TenantStatus{Phase: platformv1alpha1.TenantPhaseReady, ObservedGeneration: 2, Conditions: []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Ready", Message: "All capabilities are ready", LastTransitionTime: metav1.Now()}}}}
@@ -163,5 +179,68 @@ func TestGitOpsDestructiveDeleteRequiresPolicyConvergenceBeforeApproval(t *testi
 	got, err := s.Get(context.Background(), p, tenant.Name)
 	if err != nil || got.DeletionPolicy != "retain" {
 		t.Fatalf("policy was directly mutated: %#v %v", got, err)
+	}
+}
+
+func TestAuditFailurePreventsGitOpsMutation(t *testing.T) {
+	s, p := fixture(t)
+	w := &recordingWriter{}
+	s.WithWriter(w).WithEventStore(&flakyStore{MemoryStore: events.NewMemoryStore(), failAt: 1})
+	req := api.CreateRequest{Intent: api.TenantIntent{Team: "checkout", Environment: "development", ResourceProfile: "small", NetworkProfile: "restricted", AccessProfile: "standard", DeletionPolicy: "retain"}}
+	if _, err := s.Create(context.Background(), p, req, "audit-failure"); err == nil {
+		t.Fatal("mutation proceeded without durable request audit")
+	}
+	if len(w.requests) != 0 {
+		t.Fatalf("GitOps side effect occurred: %#v", w.requests)
+	}
+}
+
+func TestRetryRepairsMissingOutcomeWithoutDuplicateChange(t *testing.T) {
+	s, p := fixture(t)
+	w := &recordingWriter{}
+	store := &flakyStore{MemoryStore: events.NewMemoryStore(), failAt: 2}
+	s.WithWriter(w).WithEventStore(store)
+	req := api.CreateRequest{Intent: api.TenantIntent{Team: "checkout", Environment: "development", ResourceProfile: "small", NetworkProfile: "restricted", AccessProfile: "standard", DeletionPolicy: "retain"}}
+	if _, err := s.Create(context.Background(), p, req, "repair-key"); err == nil {
+		t.Fatal("missing outcome was not surfaced")
+	}
+	store.failAt = 0
+	if _, err := s.Create(context.Background(), p, req, "repair-key"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.List(context.Background(), events.Filter{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.requests) != 2 || len(page.Items) != 4 {
+		t.Fatalf("requests=%d events=%#v", len(w.requests), page.Items)
+	}
+}
+
+func TestDestructiveApprovalAuditFailsBeforeLivePatch(t *testing.T) {
+	tenant := sample("checkout-staging", "checkout")
+	tenant.Spec.Environment = platformv1alpha1.TenantEnvironmentStaging
+	tenant.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicyDelete
+	s, p := fixture(t, tenant)
+	w := &recordingWriter{}
+	s.WithWriter(w).WithEventStore(&flakyStore{MemoryStore: events.NewMemoryStore(), failAt: 2})
+	approval := &struct {
+		TenantUID    string `json:"tenantUid"`
+		Confirmation string `json:"confirmation"`
+	}{TenantUID: string(tenant.UID), Confirmation: tenant.Name}
+	_, err := s.Delete(context.Background(), p, tenant.Name, api.DeleteRequest{ExpectedUID: string(tenant.UID), Policy: "delete", ExactInstanceApproval: approval}, "approval-key")
+	if err == nil {
+		t.Fatal("approval proceeded without durable audit")
+	}
+	got, readErr := s.Get(context.Background(), p, tenant.Name)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	var live platformv1alpha1.Tenant
+	if err = s.apiReader.Get(context.Background(), client.ObjectKey{Name: got.Name}, &live); err != nil {
+		t.Fatal(err)
+	}
+	if live.Annotations[approvalAnnotation] != "" || len(w.requests) != 0 {
+		t.Fatalf("approval patched or Git changed: annotations=%#v requests=%#v", live.Annotations, w.requests)
 	}
 }

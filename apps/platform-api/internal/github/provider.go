@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/desiredstate"
+	"example.invalid/kubernetes-tenant-platform/platform-api/internal/events"
 	"example.invalid/kubernetes-tenant-platform/platform-api/internal/problem"
 )
 
@@ -188,4 +190,28 @@ func (p *Provider) CreatePullRequest(ctx context.Context, head, base, title, bod
 	}
 	e := p.do(ctx, "POST", "/pulls", map[string]string{"head": head, "base": base, "title": title, "body": body}, &v)
 	return desiredstate.PullRequest{ID: v.Number, State: v.State, URL: v.HTMLURL, HeadSHA: v.Head.SHA}, e
+}
+
+func (p *Provider) InspectChange(ctx context.Context, reference string) (events.ChangeState, error) {
+	if !strings.HasPrefix(reference, "pr-") {
+		return events.ChangeFailed, problem.Validation("The GitOps change reference is invalid.")
+	}
+	number, err := strconv.Atoi(strings.TrimPrefix(reference, "pr-"))
+	if err != nil || number < 1 {
+		return events.ChangeFailed, problem.Validation("The GitOps change reference is invalid.")
+	}
+	var v struct {
+		State  string `json:"state"`
+		Merged bool   `json:"merged"`
+	}
+	if err = p.do(ctx, "GET", fmt.Sprintf("/pulls/%d", number), nil, &v); err != nil {
+		return "", err
+	}
+	if v.Merged {
+		return events.ChangeMerged, nil
+	}
+	if v.State == "closed" {
+		return events.ChangeRejected, nil
+	}
+	return events.ChangeAwaitingMerge, nil
 }

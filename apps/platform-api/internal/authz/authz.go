@@ -20,6 +20,7 @@ const (
 	ProfileRead         Action = "profile:read"
 	HealthRead          Action = "platform-health:read"
 	ActivityRead        Action = "activity:read"
+	AuditRead           Action = "audit:read"
 )
 
 type Principal struct {
@@ -55,6 +56,7 @@ func (DevelopmentAuthenticator) Authenticate(r *http.Request) (Principal, error)
 	if role == "platform-admin" {
 		a[TenantDeleteApprove] = true
 		a[HealthRead] = true
+		a[AuditRead] = true
 	}
 	return Principal{ID: id, DisplayName: id, Role: role, Teams: teams, Actions: a}, nil
 }

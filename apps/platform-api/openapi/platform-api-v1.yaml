@@ -7,7 +7,24 @@ paths:
   /profiles:
     get: {operationId: getProfiles, responses: {'200': {description: Profile catalog}}}
   /activity:
-    get: {operationId: listActivity, description: Returns capability-unavailable until Stage 17., responses: {'200': {description: Limited activity capability}}}
+    get:
+      operationId: listActivity
+      description: Returns authorized durable audit and lifecycle activity in descending sequence order.
+      parameters:
+        - {name: tenantId, in: query, schema: {type: string}}
+        - {name: team, in: query, schema: {type: string}}
+        - {name: environment, in: query, schema: {$ref: '#/components/schemas/Environment'}}
+        - {name: category, in: query, schema: {$ref: '#/components/schemas/EventCategory'}}
+        - {name: eventType, in: query, schema: {type: string}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: cursor, in: query, description: Opaque query-bound keyset cursor., schema: {type: string}}
+        - {name: pageSize, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+      responses:
+        '200': {description: Durable activity page, content: {application/json: {schema: {$ref: '#/components/schemas/ActivityResponse'}}}}
+        '400': {$ref: '#/components/responses/Problem'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
   /platform-health:
     get: {operationId: getPlatformHealth, description: Provider boundary returning an impaired capability when no live provider is configured., responses: {'200': {description: Aggregate health or typed unavailable capability}}}
   /tenants:
@@ -56,6 +73,31 @@ components:
     AccessProfile: {type: string, enum: [read-only, standard, elevated-operations]}
     DeletionPolicy: {type: string, enum: [retain, delete]}
     Phase: {type: string, enum: [Pending, Provisioning, Ready, Degraded, Terminating]}
+    EventCategory: {type: string, enum: [audit, gitops, lifecycle]}
+    ActivityRecord:
+      type: object
+      required: [id, tenantId, tenantName, category, eventType, summary, detail, occurredAt, actor, source]
+      properties:
+        id: {type: string}
+        tenantId: {type: string}
+        tenantName: {type: string}
+        category: {$ref: '#/components/schemas/EventCategory'}
+        eventType: {type: string}
+        summary: {type: string}
+        detail: {type: string}
+        occurredAt: {type: string, format: date-time}
+        actor: {type: string, description: Safe actor presentation}
+        actorId: {type: string, description: Present only with audit-read authorization}
+        requestId: {type: string, description: Present only with audit-read authorization}
+        operationId: {type: string, description: Present only with audit-read authorization}
+        gitopsChangeReference: {type: string}
+        source: {type: string}
+    ActivityResponse:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ActivityRecord'}}
+        nextCursor: {type: string}
     TenantIntent:
       type: object
       additionalProperties: false

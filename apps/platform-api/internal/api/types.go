@@ -126,3 +126,29 @@ type ProfileCatalog struct {
 	Network  []ProfileDefinition `json:"network"`
 	Access   []ProfileDefinition `json:"access"`
 }
+
+type ActivityRecord struct {
+	ID                    string    `json:"id"`
+	TenantID              string    `json:"tenantId"`
+	TenantName            string    `json:"tenantName"`
+	Category              string    `json:"category"`
+	EventType             string    `json:"eventType"`
+	Summary               string    `json:"summary"`
+	Detail                string    `json:"detail"`
+	OccurredAt            time.Time `json:"occurredAt"`
+	Actor                 string    `json:"actor"`
+	ActorID               string    `json:"actorId,omitempty"`
+	RequestID             string    `json:"requestId,omitempty"`
+	OperationID           string    `json:"operationId,omitempty"`
+	GitOpsChangeReference string    `json:"gitopsChangeReference,omitempty"`
+	Source                string    `json:"source"`
+}
+type ActivityResponse struct {
+	Items      []ActivityRecord `json:"items"`
+	NextCursor string           `json:"nextCursor,omitempty"`
+}
+type ActivityRequest struct {
+	TenantName, Team, Environment, Category, EventType, Cursor string
+	From, To                                                   time.Time
+	PageSize                                                   int
+}

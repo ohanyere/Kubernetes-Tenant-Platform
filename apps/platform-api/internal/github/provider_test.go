@@ -92,3 +92,18 @@ func TestProviderReadsMergedPullRequestAndDeletesBySHA(t *testing.T) {
 		t.Fatalf("sha=%s payload=%#v err=%v", sha, deleted, err)
 	}
 }
+
+func TestProviderInspectsChangeState(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"state": "closed", "merged": true})
+	}))
+	defer server.Close()
+	p := New(server.URL, "owner", "repo", server.Client(), StaticDevelopmentToken("token"))
+	state, err := p.InspectChange(context.Background(), "pr-17")
+	if err != nil || state != "merged" {
+		t.Fatalf("state=%s err=%v", state, err)
+	}
+	if _, err = p.InspectChange(context.Background(), "branch-17"); err == nil {
+		t.Fatal("invalid change reference accepted")
+	}
+}

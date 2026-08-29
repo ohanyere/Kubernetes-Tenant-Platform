@@ -25,6 +25,7 @@ CREATE INDEX platform_events_uid_sequence_idx ON platform_events (tenant_uid, se
 CREATE INDEX platform_events_team_environment_sequence_idx ON platform_events (team, environment, sequence DESC);
 CREATE INDEX platform_events_category_type_sequence_idx ON platform_events (category, event_type, sequence DESC);
 CREATE INDEX platform_events_occurred_at_idx ON platform_events (occurred_at DESC);
+CREATE INDEX platform_events_gitops_reference_sequence_idx ON platform_events (gitops_change_reference, sequence DESC) WHERE gitops_change_reference <> '';
 
 CREATE TABLE tenant_event_checkpoints (
   tenant_uid TEXT PRIMARY KEY,

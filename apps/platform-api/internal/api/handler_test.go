@@ -19,6 +19,12 @@ type stubTenants struct {
 	listErr error
 	created CreateRequest
 }
+type stubActivity struct{}
+
+func (stubActivity) List(context.Context, authz.Principal, ActivityRequest) (ActivityResponse, error) {
+	return ActivityResponse{Items: []ActivityRecord{}}, nil
+}
+func (stubActivity) Health(context.Context) error { return nil }
 
 func (s *stubTenants) List(context.Context, authz.Principal, ListRequest) (ListResponse, error) {
 	return ListResponse{Items: []TenantSummary{}, Page: Page{PageSize: 20}, Facets: Facets{Teams: []string{}, Environments: []string{}}}, s.listErr
@@ -40,7 +46,7 @@ func testHandler(s *stubTenants, ready Readiness) http.Handler {
 	if ready == nil {
 		ready = func(context.Context) error { return nil }
 	}
-	return NewHandler(s, authz.DevelopmentAuthenticator{}, authz.StaticAuthorizer{}, ready, 256, 2*time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return NewHandler(s, stubActivity{}, authz.DevelopmentAuthenticator{}, authz.StaticAuthorizer{}, ready, 256, 2*time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 func TestHealthAndReadinessAreDistinct(t *testing.T) {
 	h := testHandler(&stubTenants{}, func(context.Context) error { return errors.New("down") })
@@ -88,7 +94,7 @@ func TestDestructiveApprovalRequiresAdmin(t *testing.T) {
 	r.Header.Set("X-Development-Role", "platform-admin")
 }
 func TestDenyModeDoesNotGrantAPIAccess(t *testing.T) {
-	h := NewHandler(&stubTenants{}, authz.DenyAuthenticator{}, authz.StaticAuthorizer{}, func(context.Context) error { return nil }, 1024, time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := NewHandler(&stubTenants{}, stubActivity{}, authz.DenyAuthenticator{}, authz.StaticAuthorizer{}, func(context.Context) error { return nil }, 1024, time.Second, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	r := httptest.NewRequest("GET", "/api/v1/tenants", nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)

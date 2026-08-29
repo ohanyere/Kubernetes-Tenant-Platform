@@ -88,6 +88,28 @@ func (s *MemoryStore) List(_ context.Context, f Filter) (Page, error) {
 	}
 	return page, nil
 }
+func (s *MemoryStore) ListUnresolvedChanges(_ context.Context, limit int) ([]Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	latest := map[string]Event{}
+	for _, e := range s.events {
+		if e.Category == GitOps && e.GitOpsChangeReference != "" {
+			latest[e.GitOpsChangeReference] = e
+		}
+	}
+	out := []Event{}
+	for _, e := range latest {
+		if e.Type == GitOpsChangeMerged || e.Type == GitOpsChangeRejected || e.Type == GitOpsChangeFailed {
+			continue
+		}
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Sequence < out[j].Sequence })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
 func (s *MemoryStore) RecordObservation(ctx context.Context, o Observation) ([]Event, error) {
 	s.mu.Lock()
 	previous, exists := s.checkpoints[o.Subject.TenantUID]

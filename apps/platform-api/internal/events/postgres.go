@@ -60,8 +60,12 @@ func appendQuery(ctx context.Context, q queryer, e Event) (Event, error) {
 	if err != nil {
 		return Event{}, err
 	}
-	row := q.QueryRowContext(ctx, `INSERT INTO platform_events(event_id,dedupe_key,schema_version,category,event_type,occurred_at,recorded_at,source,outcome,tenant_name,tenant_uid,team,environment,actor_kind,actor_id,request_id,operation_id,gitops_change_reference,details) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT(dedupe_key) DO UPDATE SET dedupe_key=EXCLUDED.dedupe_key RETURNING sequence,event_id,schema_version,category,event_type,occurred_at,recorded_at,source,outcome,tenant_name,tenant_uid,team,environment,actor_kind,actor_id,request_id,operation_id,gitops_change_reference,details`, e.ID, e.DedupeKey, e.SchemaVersion, e.Category, e.Type, e.OccurredAt, e.RecordedAt, e.Source, e.Outcome, e.Subject.TenantName, e.Subject.TenantUID, e.Subject.Team, e.Subject.Environment, e.Actor.Kind, e.Actor.ID, e.RequestID, e.OperationID, e.GitOpsChangeReference, details)
-	return scanEvent(row)
+	row := q.QueryRowContext(ctx, `INSERT INTO platform_events(event_id,dedupe_key,schema_version,category,event_type,occurred_at,recorded_at,source,outcome,tenant_name,tenant_uid,team,environment,actor_kind,actor_id,request_id,operation_id,gitops_change_reference,details) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT(dedupe_key) DO NOTHING RETURNING sequence,event_id,schema_version,category,event_type,occurred_at,recorded_at,source,outcome,tenant_name,tenant_uid,team,environment,actor_kind,actor_id,request_id,operation_id,gitops_change_reference,details`, e.ID, e.DedupeKey, e.SchemaVersion, e.Category, e.Type, e.OccurredAt, e.RecordedAt, e.Source, e.Outcome, e.Subject.TenantName, e.Subject.TenantUID, e.Subject.Team, e.Subject.Environment, e.Actor.Kind, e.Actor.ID, e.RequestID, e.OperationID, e.GitOpsChangeReference, details)
+	result, err := scanEvent(row)
+	if err == nil {
+		return result, nil
+	}
+	return scanEvent(q.QueryRowContext(ctx, `SELECT sequence,event_id,schema_version,category,event_type,occurred_at,recorded_at,source,outcome,tenant_name,tenant_uid,team,environment,actor_kind,actor_id,request_id,operation_id,gitops_change_reference,details FROM platform_events WHERE dedupe_key=$1`, e.DedupeKey))
 }
 
 type scanner interface{ Scan(...any) error }
@@ -138,6 +142,27 @@ func (s *PostgresStore) List(ctx context.Context, f Filter) (Page, error) {
 		page.NextSequence = page.Items[limit-1].Sequence
 	}
 	return page, nil
+}
+func (s *PostgresStore) ListUnresolvedChanges(ctx context.Context, limit int) ([]Event, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
+	defer cancel()
+	if limit < 1 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT sequence,event_id,schema_version,category,event_type,occurred_at,recorded_at,source,outcome,tenant_name,tenant_uid,team,environment,actor_kind,actor_id,request_id,operation_id,gitops_change_reference,details FROM (SELECT DISTINCT ON (gitops_change_reference) * FROM platform_events WHERE category='gitops' AND gitops_change_reference<>'' ORDER BY gitops_change_reference,sequence DESC) latest WHERE event_type NOT IN ('gitops.change.merged','gitops.change.rejected','gitops.change.failed') ORDER BY sequence ASC LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("event store query failed")
+	}
+	defer rows.Close()
+	out := []Event{}
+	for rows.Next() {
+		e, scanErr := scanEvent(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }
 func (s *PostgresStore) RecordObservation(ctx context.Context, o Observation) ([]Event, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.queryTimeout)
