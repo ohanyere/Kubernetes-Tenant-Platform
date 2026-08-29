@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { TenantDetail } from "@/domain/platform";
 import { profileCatalog } from "@/domain/profiles";
-import { platformClient } from "@/platform/mock-client";
+import { platformClient } from "@/platform/http-client";
 
 export function TenantActions({ tenant, canEdit, canDelete }: { tenant: TenantDetail; canEdit: boolean; canDelete: boolean }) { const [mode,setMode]=useState<"none"|"edit"|"delete">("none"); return <><div style={{display:"flex",gap:8}}>{canEdit&&<button className="button" onClick={()=>setMode("edit")}>Change profiles</button>}{canDelete&&<button className="button danger" onClick={()=>setMode("delete")}>Retire Tenant</button>}</div>{mode==="edit"&&<EditDialog tenant={tenant} close={()=>setMode("none")} />}{mode==="delete"&&<DeleteDialog tenant={tenant} close={()=>setMode("none")} />}</>; }
 

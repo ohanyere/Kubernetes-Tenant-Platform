@@ -1,5 +1,5 @@
 import type { ListTenantsRequest, TenantPhase } from "@/domain/platform";
-import { platformClient } from "./mock-client";
+import { platformClient } from "./http-client";
 
 export function listRequestFromParams(params: Record<string, string | string[] | undefined>): ListTenantsRequest {
   const value = (key: string) => Array.isArray(params[key]) ? params[key]?.[0] : params[key];

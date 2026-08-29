@@ -10,3 +10,7 @@ export interface PlatformClient {
   getProfiles(): Promise<ProfileCatalog>;
   getPlatformHealth(): Promise<PlatformHealth>;
 }
+
+export class PlatformApiError extends Error {
+  constructor(public readonly status: number, public readonly code: string, message: string, public readonly requestId?: string, public readonly fieldErrors?: { field: string; message: string }[]) { super(message); }
+}
