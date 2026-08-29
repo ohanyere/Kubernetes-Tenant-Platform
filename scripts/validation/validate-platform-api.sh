@@ -12,6 +12,7 @@ for value in small medium large restricted internal public-api read-only standar
   grep -q "$value" "$api/openapi/platform-api-v1.yaml" || fail "OpenAPI is missing $value"
   grep -q "$value" apps/web/src/domain/platform.ts || fail "TypeScript contract is missing $value"
 done
+for condition in NamespaceReady CapacityReady AccessReady NetworkReady Ready; do grep -q "$condition" apps/web/src/domain/platform.ts || fail "TypeScript contract is missing $condition"; done
 role="$api/config/rbac.yaml"
 grep -q 'resources: \[tenants\]' "$role" || fail 'RBAC is not Tenant-only'
 if grep -Eq '(\*|deletecollection|bind|escalate|impersonate|namespaces|resourcequotas|limitranges|rolebindings|networkpolicies)' "$role"; then fail 'RBAC contains forbidden authority'; fi
