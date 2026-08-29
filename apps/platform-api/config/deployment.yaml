@@ -26,6 +26,12 @@ spec:
           envFrom:
             - configMapRef:
                 name: platform-api
+          env:
+            - name: EVENT_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-api-event-database
+                  key: url
           volumeMounts:
             - name: github-installation-token
               mountPath: /var/run/secrets/github

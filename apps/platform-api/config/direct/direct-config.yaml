@@ -5,3 +5,4 @@ metadata:
 data:
   AUTH_MODE: development
   TENANT_WRITE_MODE: direct
+  EVENT_STORE_MODE: memory

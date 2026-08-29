@@ -13,3 +13,4 @@ data:
   GITOPS_REPOSITORY_OWNER: ""
   GITOPS_REPOSITORY_NAME: ""
   GITHUB_TOKEN_FILE: /var/run/secrets/github/token
+  EVENT_STORE_MODE: postgres
