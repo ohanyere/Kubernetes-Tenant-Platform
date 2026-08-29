@@ -22,8 +22,10 @@ describe("HttpPlatformClient", () => {
     const client = new HttpPlatformClient("/api/v1", fetcher);
     await client.updateTenant({ tenantId: "checkout-development", expectedGeneration: 7, changes: { resourceProfile: "large" } });
     expect(String(fetcher.mock.calls[0][1]?.body)).toContain('"expectedGeneration":7');
+    expect(new Headers(fetcher.mock.calls[0][1]?.headers).get("Idempotency-Key")).toBeTruthy();
     await client.deleteTenant({ tenantId: "checkout-development", expectedUid: "uid-1", policy: "delete", exactInstanceApproval: { tenantUid: "uid-1", confirmation: "checkout-development" } });
     expect(String(fetcher.mock.calls[1][1]?.body)).toContain('"expectedUid":"uid-1"');
+    expect(new Headers(fetcher.mock.calls[1][1]?.headers).get("Idempotency-Key")).toBeTruthy();
   });
   it("exposes stable validation and unavailable errors", async () => {
     for (const status of [400, 503]) {
