@@ -1,0 +1,97 @@
+package api
+
+import "time"
+
+type TenantIntent struct {
+	Team            string `json:"team"`
+	Environment     string `json:"environment"`
+	ResourceProfile string `json:"resourceProfile"`
+	NetworkProfile  string `json:"networkProfile"`
+	AccessProfile   string `json:"accessProfile"`
+	DeletionPolicy  string `json:"deletionPolicy"`
+}
+type Capability struct {
+	Type               string    `json:"type"`
+	State              string    `json:"state"`
+	Reason             string    `json:"reason"`
+	Explanation        string    `json:"explanation"`
+	ObservedGeneration int64     `json:"observedGeneration,omitempty"`
+	LastTransitionAt   time.Time `json:"lastTransitionAt"`
+}
+type TenantSummary struct {
+	TenantIntent
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Phase     string    `json:"phase"`
+	Ready     bool      `json:"ready"`
+	Attention string    `json:"attention,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+type TenantDetail struct {
+	TenantSummary
+	UID                 string       `json:"uid"`
+	NamespaceName       string       `json:"namespaceName,omitempty"`
+	Generation          int64        `json:"generation"`
+	ObservedGeneration  int64        `json:"observedGeneration"`
+	Capabilities        []Capability `json:"capabilities"`
+	ManagedCapabilities []string     `json:"managedCapabilities"`
+}
+type ListRequest struct {
+	Search, Team, Environment                                 string
+	Phases, ResourceProfiles, NetworkProfiles, AccessProfiles []string
+	Cursor                                                    string
+	PageSize                                                  int
+	SortField, SortDirection                                  string
+}
+type ListResponse struct {
+	Items  []TenantSummary `json:"items"`
+	Page   Page            `json:"page"`
+	Facets Facets          `json:"facets"`
+}
+type Page struct {
+	NextCursor     string `json:"nextCursor,omitempty"`
+	PreviousCursor string `json:"previousCursor,omitempty"`
+	Total          int    `json:"total"`
+	PageSize       int    `json:"pageSize"`
+}
+type Facets struct {
+	Teams        []string `json:"teams"`
+	Environments []string `json:"environments"`
+}
+type CreateRequest struct {
+	Intent TenantIntent `json:"intent"`
+}
+type UpdateRequest struct {
+	Changes struct {
+		ResourceProfile *string `json:"resourceProfile,omitempty"`
+		NetworkProfile  *string `json:"networkProfile,omitempty"`
+		AccessProfile   *string `json:"accessProfile,omitempty"`
+		DeletionPolicy  *string `json:"deletionPolicy,omitempty"`
+	} `json:"changes"`
+	ExpectedGeneration int64 `json:"expectedGeneration"`
+}
+type DeleteRequest struct {
+	ExpectedUID           string `json:"expectedUid"`
+	Policy                string `json:"policy"`
+	ExactInstanceApproval *struct {
+		TenantUID    string `json:"tenantUid"`
+		Confirmation string `json:"confirmation"`
+	} `json:"exactInstanceApproval,omitempty"`
+}
+type Accepted struct {
+	Accepted bool   `json:"accepted"`
+	Message  string `json:"message"`
+}
+type ProfileDefinition struct {
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	Summary        string `json:"summary"`
+	Detail         string `json:"detail"`
+	Limitations    string `json:"limitations"`
+	RecommendedFor string `json:"recommendedFor"`
+}
+type ProfileCatalog struct {
+	Resource []ProfileDefinition `json:"resource"`
+	Network  []ProfileDefinition `json:"network"`
+	Access   []ProfileDefinition `json:"access"`
+}
