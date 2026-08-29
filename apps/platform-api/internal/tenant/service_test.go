@@ -1,0 +1,91 @@
+package tenant
+
+import (
+	"context"
+	platformv1alpha1 "example.invalid/kubernetes-tenant-platform/operator/api/v1alpha1"
+	"example.invalid/kubernetes-tenant-platform/platform-api/internal/api"
+	"example.invalid/kubernetes-tenant-platform/platform-api/internal/authz"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"testing"
+)
+
+func fixture(t *testing.T, objects ...runtime.Object) (*Service, authz.Principal) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := platformv1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objects...).Build()
+	p := authz.Principal{ID: "admin", Role: "platform-admin", Teams: []string{"checkout"}, Actions: map[authz.Action]bool{authz.TenantList: true, authz.TenantRead: true, authz.TenantCreate: true, authz.TenantUpdate: true, authz.TenantDeleteRequest: true, authz.TenantDeleteApprove: true}}
+	return New(c, authz.StaticAuthorizer{}), p
+}
+func sample(name, team string) *platformv1alpha1.Tenant {
+	return &platformv1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID("uid-" + name), Generation: 2, CreationTimestamp: metav1.Now()}, Spec: platformv1alpha1.TenantSpec{Owner: platformv1alpha1.TenantOwner{Team: team}, Environment: platformv1alpha1.TenantEnvironmentDevelopment, ResourceProfile: platformv1alpha1.ResourceProfileSmall, NetworkProfile: platformv1alpha1.NetworkProfileRestricted, AccessProfile: platformv1alpha1.AccessProfileStandard, DeletionPolicy: platformv1alpha1.TenantDeletionPolicyRetain}, Status: platformv1alpha1.TenantStatus{Phase: platformv1alpha1.TenantPhaseReady, ObservedGeneration: 2, Conditions: []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Ready", Message: "All capabilities are ready", LastTransitionTime: metav1.Now()}}}}
+}
+func TestListFiltersSortsAndPaginates(t *testing.T) {
+	s, p := fixture(t, sample("checkout-development", "checkout"), sample("catalog-development", "catalog"))
+	r, err := s.List(context.Background(), p, api.ListRequest{Search: "development", PageSize: 1, SortField: "name", SortDirection: "asc"})
+	if err != nil || r.Page.Total != 2 || len(r.Items) != 1 || r.Page.NextCursor == "" {
+		t.Fatalf("unexpected first page: %#v %v", r, err)
+	}
+	r2, err := s.List(context.Background(), p, api.ListRequest{Search: "development", PageSize: 1, SortField: "name", SortDirection: "asc", Cursor: r.Page.NextCursor})
+	if err != nil || r2.Items[0].Name == r.Items[0].Name || r2.Page.PreviousCursor == "" {
+		t.Fatalf("unexpected second page: %#v %v", r2, err)
+	}
+}
+func TestCreateIsIdempotentAndRejectsKeyReuseForDifferentIntent(t *testing.T) {
+	s, p := fixture(t)
+	req := api.CreateRequest{Intent: api.TenantIntent{Team: "checkout", Environment: "development", ResourceProfile: "small", NetworkProfile: "restricted", AccessProfile: "standard", DeletionPolicy: "retain"}}
+	one, err := s.Create(context.Background(), p, req, "request-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := s.Create(context.Background(), p, req, "request-1")
+	if err != nil || one.Name != two.Name {
+		t.Fatalf("retry failed: %v", err)
+	}
+	req.Intent.ResourceProfile = "large"
+	if _, err = s.Create(context.Background(), p, req, "request-1"); err == nil {
+		t.Fatal("different intent silently reused existing Tenant")
+	}
+}
+func TestUpdateUsesExpectedGeneration(t *testing.T) {
+	s, p := fixture(t, sample("checkout-development", "checkout"))
+	var v = "large"
+	req := api.UpdateRequest{ExpectedGeneration: 1}
+	req.Changes.ResourceProfile = &v
+	if _, err := s.Update(context.Background(), p, "checkout-development", req); err == nil {
+		t.Fatal("stale generation accepted")
+	}
+	req.ExpectedGeneration = 2
+	got, err := s.Update(context.Background(), p, "checkout-development", req)
+	if err != nil || got.ResourceProfile != "large" {
+		t.Fatalf("update failed: %#v %v", got, err)
+	}
+}
+func TestRetainAndDestructiveDeleteSafety(t *testing.T) {
+	ctx := context.Background()
+	retain := sample("checkout-development", "checkout")
+	s, p := fixture(t, retain)
+	if _, err := s.Delete(ctx, p, retain.Name, api.DeleteRequest{ExpectedUID: string(retain.UID), Policy: "retain"}); err != nil {
+		t.Fatal(err)
+	}
+	destructive := sample("checkout-staging", "checkout")
+	destructive.Spec.Environment = platformv1alpha1.TenantEnvironmentStaging
+	destructive.Spec.DeletionPolicy = platformv1alpha1.TenantDeletionPolicyDelete
+	s, p = fixture(t, destructive)
+	req := api.DeleteRequest{ExpectedUID: string(destructive.UID), Policy: "delete"}
+	if _, err := s.Delete(ctx, p, destructive.Name, req); err == nil {
+		t.Fatal("missing exact-instance approval accepted")
+	}
+	req.ExactInstanceApproval = &struct {
+		TenantUID    string `json:"tenantUid"`
+		Confirmation string `json:"confirmation"`
+	}{string(destructive.UID), destructive.Name}
+	if _, err := s.Delete(ctx, p, destructive.Name, req); err != nil {
+		t.Fatal(err)
+	}
+}
