@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -38,7 +39,24 @@ func main() {
 		logger.Error("Tenant scheme registration failed", "error", err)
 		os.Exit(1)
 	}
-	kubeClient, err := client.New(restConfig, client.Options{Scheme: scheme})
+	readCache, err := cache.New(restConfig, cache.Options{Scheme: scheme})
+	if err != nil {
+		logger.Error("Kubernetes cache creation failed", "error", err)
+		os.Exit(1)
+	}
+	cacheCtx, cancelCache := context.WithCancel(context.Background())
+	defer cancelCache()
+	go func() {
+		if e := readCache.Start(cacheCtx); e != nil {
+			logger.Error("Kubernetes cache failed", "error", e)
+			cancelCache()
+		}
+	}()
+	if !readCache.WaitForCacheSync(cacheCtx) {
+		logger.Error("Kubernetes Tenant cache did not synchronize")
+		os.Exit(1)
+	}
+	kubeClient, err := client.New(restConfig, client.Options{Scheme: scheme, Cache: &client.CacheOptions{Reader: readCache}})
 	if err != nil {
 		logger.Error("Kubernetes client creation failed", "error", err)
 		os.Exit(1)
