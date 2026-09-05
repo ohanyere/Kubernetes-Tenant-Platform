@@ -74,7 +74,7 @@ if grep -q 'config/observability' operator/config/default/kustomization.yaml; th
 if grep -Eq 'monitoring.coreos.com' operator/config/rbac/role.yaml; then fail 'manager received monitoring API RBAC'; fi
 
 [[ "$(sha256sum operator/config/crd/bases/platform.example.io_tenants.yaml | cut -d' ' -f1)" == 013028eebb00d6e78f97a668216fafaf5677d1c312f13b4a71ddcd03ffff0b80 ]] || fail 'Tenant CRD changed'
-[[ "$(sha256sum operator/config/rbac/role.yaml | cut -d' ' -f1)" == d985ed513ef77b08b486004331d43d6057b6defa090663caae8866e30573cf32 ]] || fail 'manager RBAC changed'
+[[ "$(sha256sum operator/config/rbac/role.yaml | cut -d' ' -f1)" == 9c982fbc2205ed58cd696905789b064468d416677d376a548dd80d1aed27c196 ]] || fail 'manager RBAC changed'
 [[ "$(sha256sum operator/config/webhook/manifests.yaml | cut -d' ' -f1)" == fb234e54c6b7cc14f999df8fd4d5bda53a25d6ec26d3bd0965dca398f24552ab ]] || fail 'DELETE-only webhook manifest changed'
 [[ "$(sha256sum operator/config/manager/manager.yaml | cut -d' ' -f1)" == 33b94dcae9430e249247a3aaf64bce409ae0caa1c584332115269d42259692fd ]] || fail 'Stage 13 manager HA/security manifest changed'
 [[ "$(sha256sum operator/internal/security/pod_security.go | cut -d' ' -f1)" == f289e56e9c90a0af00975b5a2e462066899c38fc0aa41e5c75e1634dee15350f ]] || fail 'Stage 11 Pod security changed'

@@ -95,6 +95,10 @@ pass control-plane "CRD, RBAC, webhook Service/TLS, probes, and three manager re
 [[ -n $(k get endpoints operator-webhook-service -n operator-system -o jsonpath='{.subsets[0].addresses[0].ip}') ]]
 pass webhook "DELETE validating webhook has failurePolicy=Fail and ready endpoints"
 
+[[ $(k auth can-i update tenants.platform.example.io \
+  --as=system:serviceaccount:operator-system:operator-controller-manager) == yes ]]
+pass controller-rbac "controller ServiceAccount can update Tenant resources"
+
 k apply -f - <<'YAML' >/dev/null
 apiVersion: platform.example.io/v1alpha1
 kind: Tenant

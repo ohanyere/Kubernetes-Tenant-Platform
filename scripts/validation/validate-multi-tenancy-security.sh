@@ -45,7 +45,7 @@ for forbidden in secrets namespaces roles rolebindings clusterroles clusterroleb
   grep -q "\"$forbidden\"" "$access_tests" || fail "RBAC test does not protect $forbidden"
 done
 
-expected_role_hash='d985ed513ef77b08b486004331d43d6057b6defa090663caae8866e30573cf32'
+expected_role_hash='9c982fbc2205ed58cd696905789b064468d416677d376a548dd80d1aed27c196'
 [[ "$(sha256sum "$role" | cut -d' ' -f1)" == "$expected_role_hash" ]] || fail 'manager ClusterRole changed from the Stage 10 least-privilege contract'
 if grep -Eq 'deletecollection|^  - \*$|admissionregistration.k8s.io|cert-manager.io' "$role"; then fail 'manager RBAC is over-broad'; fi
 

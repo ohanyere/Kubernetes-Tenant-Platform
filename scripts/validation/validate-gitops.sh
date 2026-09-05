@@ -50,10 +50,13 @@ grep -q 'verbs: \[get, list, watch, patch\]' apps/platform-api/config/rbac.yaml 
 
 for protected in \
   operator/config/crd/bases/platform.example.io_tenants.yaml \
-  operator/internal/controller/tenant_controller.go \
   operator/internal/webhook/v1alpha1/tenant_webhook.go \
   operator/config/manager/manager.yaml; do
   git diff --quiet 3dafe84 -- "$protected" || fail "Stage 13 protected file changed: $protected"
 done
+controller=operator/internal/controller/tenant_controller.go
+cmp -s "$controller" <(git show 3dafe84:"$controller" | sed \
+  's/resources=tenants,verbs=get;list;watch$/resources=tenants,verbs=get;list;watch;update/') || \
+  fail "Stage 13 protected file changed beyond the Tenant update RBAC fix: $controller"
 
 printf 'GitOps source-of-truth, bounded Argo CD, security, and preservation checks passed.\n'

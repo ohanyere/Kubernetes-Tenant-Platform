@@ -24,5 +24,7 @@ grep -q 'CREATE TABLE platform_events' apps/platform-api/migrations/000001_event
 grep -q 'CREATE TABLE tenant_event_checkpoints' apps/platform-api/migrations/000001_events.up.sql || fail 'checkpoint migration missing'
 ./scripts/validation/validate-gitops.sh >/dev/null
 ./scripts/validation/validate-operator-ha.sh >/dev/null
-for protected in operator/config/crd/bases/platform.example.io_tenants.yaml operator/internal/controller/tenant_controller.go operator/internal/webhook/v1alpha1/tenant_webhook.go operator/config/manager/manager.yaml;do git diff --quiet 3dafe84 -- "$protected"||fail "protected pre-event file changed: $protected";done
+for protected in operator/config/crd/bases/platform.example.io_tenants.yaml operator/internal/webhook/v1alpha1/tenant_webhook.go operator/config/manager/manager.yaml;do git diff --quiet 3dafe84 -- "$protected"||fail "protected pre-event file changed: $protected";done
+controller=operator/internal/controller/tenant_controller.go
+cmp -s "$controller" <(git show 3dafe84:"$controller" | sed 's/resources=tenants,verbs=get;list;watch$/resources=tenants,verbs=get;list;watch;update/') || fail "protected controller changed beyond the Tenant update RBAC fix: $controller"
 printf 'Durable audit, lifecycle, migration, cursor, and source-of-truth boundaries passed.\n'

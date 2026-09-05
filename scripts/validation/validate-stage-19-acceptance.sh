@@ -17,6 +17,10 @@ for text in 'KUBECONFIG' 'create cluster' 'failurePolicy' 'deletion-approved-uid
   'tenant_platform_managed_resource_mutations_total'; do
   grep -q -- "$text" "$harness" || fail "harness does not cover: $text"
 done
+rbac_preflight_line=$(grep -n 'auth can-i update tenants.platform.example.io' "$harness" | cut -d: -f1)
+baseline_wait_line=$(grep -n "wait_json 180 '{.status.phase}' Ready get tenant payments-development" "$harness" | cut -d: -f1)
+[[ -n "$rbac_preflight_line" ]] || fail 'controller Tenant update RBAC preflight is missing'
+[[ "$rbac_preflight_line" -lt "$baseline_wait_line" ]] || fail 'controller Tenant update RBAC preflight must run before the baseline Ready wait'
 grep -q 'Stage 19 — Live Kubernetes Acceptance' docs/roadmap.md || fail 'roadmap entry missing'
 grep -q '| Capability | Result | Evidence |' "$doc" || fail 'acceptance matrix missing'
 for text in 'workflow_dispatch:' 'push:' 'stage19-live-acceptance' 'ubuntu-latest' 'go-version-file: operator/go.mod' \

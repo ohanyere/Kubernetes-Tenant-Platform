@@ -175,7 +175,7 @@ func (r *TenantReconciler) observeCapabilityFailure(ctx context.Context, tenant 
 	logger.Error(err, "Tenant capability reconciliation failed", values...)
 }
 
-// +kubebuilder:rbac:groups=platform.example.io,resources=tenants,verbs=get;list;watch
+// +kubebuilder:rbac:groups=platform.example.io,resources=tenants,verbs=get;list;watch;update
 // +kubebuilder:rbac:groups=platform.example.io,resources=tenants/finalizers,verbs=update
 // +kubebuilder:rbac:groups=platform.example.io,resources=tenants/status,verbs=patch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;patch;delete
