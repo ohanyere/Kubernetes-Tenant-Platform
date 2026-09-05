@@ -1,0 +1,64 @@
+name: Stage 19 live acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - stage19-live-acceptance
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ARTIFACT_DIR: artifacts/acceptance/stage-19
+      CLUSTER_NAME: tenant-platform-stage19-${{ github.run_id }}-${{ github.run_attempt }}
+      K8S_IMAGE: kindest/node:v1.34.0
+      KIND_VERSION: v0.33.0
+    steps:
+      - name: Check out selected Stage 19 ref
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: operator/go.mod
+          cache-dependency-path: operator/go.sum
+
+      - name: Install Kind v0.33.0
+        run: |
+          curl --fail --location --retry 3 --output kind-linux-amd64 \
+            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"
+          curl --fail --location --retry 3 --output kind-linux-amd64.sha256sum \
+            "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64.sha256sum"
+          sha256sum --check kind-linux-amd64.sha256sum
+          sudo install -m 0755 kind-linux-amd64 /usr/local/bin/kind
+
+      - name: Validate runner environment
+        run: |
+          mkdir -p "${ARTIFACT_DIR}"
+          {
+            timeout 15s docker info
+            test "$(kind version -q)" = "${KIND_VERSION}"
+            kubectl version --client
+            go version
+          } 2>&1 | tee "${ARTIFACT_DIR}/runner-preflight.log"
+
+      - name: Run live Kubernetes acceptance
+        run: make acceptance-live
+
+      - name: Clean up Stage 19 cluster
+        if: always()
+        run: kind delete cluster --name "${CLUSTER_NAME}" || true
+
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-19-live-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/acceptance/stage-19/
+          if-no-files-found: warn
+          retention-days: 14

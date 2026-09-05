@@ -19,3 +19,6 @@ coverage/
 .env.*
 !.env.example
 *.kubeconfig
+
+# Disposable live-cluster acceptance evidence (may contain cluster metadata)
+artifacts/acceptance/

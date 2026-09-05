@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help status validate validate-operator validate-web test generate manifests demo demo-check resilience-check tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check operator-ha-check developer-portal-check platform-api-check gitops-check events-check
+.PHONY: help status validate validate-operator validate-web test generate manifests demo demo-check resilience-check acceptance-live acceptance-live-check tenant-api-check tenant-controller-check namespace-controller-check resource-policy-check access-control-check network-policy-check tenant-status-check deletion-lifecycle-check reconciliation-hardening-check admission-control-check multi-tenancy-security-check operator-observability-check operator-ha-check developer-portal-check platform-api-check gitops-check events-check
 
 help: ## Show available root orchestration targets
 	@awk 'BEGIN {FS = ":.*## "; printf "Kubernetes Tenant Platform targets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -27,6 +27,12 @@ demo-check: ## Test demo provider and explicit client selection without a server
 
 resilience-check: demo-check ## Validate Stage 18 deterministic resilience boundaries
 	@./scripts/validation/validate-resilience.sh
+
+acceptance-live: ## Run Stage 19 against an isolated Kind cluster (destructive to that named cluster only)
+	@./scripts/acceptance/stage-19-live-kubernetes.sh
+
+acceptance-live-check: ## Statically validate the Stage 19 harness without creating a cluster
+	@./scripts/validation/validate-stage-19-acceptance.sh
 
 test: ## Run operator tests through the Kubebuilder Makefile
 	@$(MAKE) -C operator test
